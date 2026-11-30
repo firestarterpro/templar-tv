@@ -58,6 +58,7 @@ object SettingKeys {
     const val AUTO_ADD_FROM_PLAYBACK = "auto_add_from_playback"
     const val MIN_WATCH_SECONDS = "min_watch_seconds"
     const val SHELF_LENGTH = "shelf_length"
+    const val SUBSCRIPTIONS = "subscriptions"
 
     val defaults: Map<String, String> = mapOf(
         HOME_VIEW to "columns",
@@ -65,5 +66,6 @@ object SettingKeys {
         AUTO_ADD_FROM_PLAYBACK to "true",
         MIN_WATCH_SECONDS to "120",
         SHELF_LENGTH to "20",
+        SUBSCRIPTIONS to "paramount_plus,prime_video,peacock,youtube",
     )
 }

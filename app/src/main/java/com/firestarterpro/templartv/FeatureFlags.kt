@@ -74,6 +74,8 @@ enum class Flag(
     APP_MOVE_HIDE("app_move_hide", true, "Move and hide apps", "Move and Hide in the app hold-OK menu. Hidden apps come back from Row Manager."),
     LAYOUT_BACKUP("layout_backup", true, "Backup and restore", "Save your layout, shelves, favourites and shortcuts to a file on the TV."),
     TYPE_TO_SEARCH("type_to_search", true, "Type to search", "Typing a letter on a Templar screen opens search."),
+    UNIFIED_SEARCH("unified_search", true, "Unified search", "Search apps, shelves, favourites, history and your server together."),
+    TMDB_CATALOG("tmdb_catalog", true, "TMDB catalog search", "Search The Movie Database once a key is saved. Search words are sent to TMDB."),
     OCR_OBSERVATION("ocr_observation", false, "Screen reading (OCR)", "Opt-in screen text matching for watch history.", experimental = true),
     FOCUSED_TILE_OBSERVATION("focused_tile_observation", false, "Focused tile observation", "Use the focused tile as watch evidence.", experimental = true),
     LOW_CONFIDENCE_REVIEW("low_confidence_review", false, "Review queue", "Send uncertain matches to a review row.", experimental = true),

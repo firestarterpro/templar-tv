@@ -14,6 +14,7 @@ object ProviderIds {
     const val MAX = "max"
     const val NETFLIX = "netflix"
     const val HULU = "hulu"
+    const val YOUTUBE = "youtube"
     const val JELLYFIN = "jellyfin"
 
     /** Initial priority order from the product plan. Netflix and Hulu come later. */

@@ -3,8 +3,12 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="templar_jellyfin.xml" />
+        <exclude domain="sharedpref" path="templar_tmdb.xml" />
+        <exclude domain="sharedpref" path="templar_companion.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="templar_jellyfin.xml" />
+        <exclude domain="sharedpref" path="templar_tmdb.xml" />
+        <exclude domain="sharedpref" path="templar_companion.xml" />
     </device-transfer>
 </data-extraction-rules>

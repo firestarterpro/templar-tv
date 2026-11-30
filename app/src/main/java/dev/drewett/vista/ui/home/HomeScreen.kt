@@ -57,6 +57,13 @@ fun HomeScreen(
 
     var tab by remember { mutableStateOf(VistaTab.FOR_YOU) }
     var searchOpen by remember { mutableStateOf(false) }
+    var searchInitialQuery by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        com.firestarterpro.templartv.home.HomeActions.openSearch.collect { q ->
+            searchInitialQuery = q
+            searchOpen = true
+        }
+    }
     var menuApp by remember { mutableStateOf<com.firestarterpro.templartv.domain.AppEntry?>(null) }
     var moveAppRequest by remember { mutableStateOf<String?>(null) }
     val bigBoxVm: com.firestarterpro.templartv.home.BigBoxViewModel = viewModel()
@@ -125,13 +132,24 @@ fun HomeScreen(
         )
 
         if (searchOpen) {
-            SearchScreen(
-                apps = apps,
-                content = allContent,
-                onLaunchApp = viewModel::launch,
-                onLaunchContent = viewModel::launchContent,
-                onDismiss = { searchOpen = false },
-            )
+            if (com.firestarterpro.templartv.FeatureFlags.isEnabled(context, com.firestarterpro.templartv.Flag.UNIFIED_SEARCH)) {
+                com.firestarterpro.templartv.search.UnifiedSearchScreen(
+                    apps = apps,
+                    content = allContent,
+                    initialQuery = searchInitialQuery,
+                    onLaunchApp = viewModel::launch,
+                    onLaunchContent = viewModel::launchContent,
+                    onDismiss = { searchOpen = false; searchInitialQuery = "" },
+                )
+            } else {
+                SearchScreen(
+                    apps = apps,
+                    content = allContent,
+                    onLaunchApp = viewModel::launch,
+                    onLaunchContent = viewModel::launchContent,
+                    onDismiss = { searchOpen = false; searchInitialQuery = "" },
+                )
+            }
         }
 
         AppContextMenu(

@@ -112,6 +112,23 @@ object JellyfinClient {
         runCatching { fetch(config, userId(config), "ParentId=$parentId&SortBy=ParentIndexNumber,IndexNumber,SortName") }
     }
 
+    /** Searches movies, series, and albums on the configured Jellyfin server. */
+    suspend fun search(config: JellyfinConfig, query: String): Result<List<JellyfinItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!config.isConfigured || query.isBlank()) return@runCatching emptyList()
+            val uid = userId(config)
+            val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+            val page = JSONObject(
+                get(
+                    "${config.serverUrl}/Items?userId=$uid&SearchTerm=$encoded&Recursive=true&IncludeItemTypes=Movie,Series,MusicAlbum&Limit=30&Fields=ProductionYear",
+                    config.apiKey,
+                ),
+            )
+            val items = page.getJSONArray("Items")
+            (0 until items.length()).map { items.getJSONObject(it).toItem(config.serverUrl) }
+        }
+    }
+
     /** Reads every page (500 at a time), so big libraries are not cut off. */
     private fun fetch(config: JellyfinConfig, uid: String, q: String): List<JellyfinItem> {
         val base = config.serverUrl

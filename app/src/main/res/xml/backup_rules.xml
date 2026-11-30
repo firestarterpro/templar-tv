@@ -2,4 +2,6 @@
 <!-- Android 11 and older: never back up the Jellyfin server key. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="templar_jellyfin.xml" />
+    <exclude domain="sharedpref" path="templar_tmdb.xml" />
+    <exclude domain="sharedpref" path="templar_companion.xml" />
 </full-backup-content>
