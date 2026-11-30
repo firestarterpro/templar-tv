@@ -18,5 +18,5 @@ object ProviderIds {
     const val JELLYFIN = "jellyfin"
 
     /** Initial priority order from the product plan. Netflix and Hulu come later. */
-    val PRIORITY = listOf(PEACOCK, PARAMOUNT_PLUS, PRIME_VIDEO, MAX, NETFLIX, HULU)
+    val PRIORITY = listOf(PEACOCK, PARAMOUNT_PLUS, PRIME_VIDEO, MAX, NETFLIX, HULU, YOUTUBE)
 }

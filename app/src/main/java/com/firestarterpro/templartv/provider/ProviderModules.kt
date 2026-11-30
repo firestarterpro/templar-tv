@@ -26,9 +26,28 @@ object ProviderModules {
             label = "Peacock",
             packages = listOf("com.peacocktv.peacockandroid"),
             flag = Flag.PROVIDER_MODULE_PEACOCK,
-            capabilities = ProviderContract.Capabilities(
-                appLaunch = true,
-            ),
+            capabilities = ProviderContract.Capabilities(),
+        ),
+        ProviderModule(
+            id = ProviderIds.PRIME_VIDEO,
+            label = "Prime Video",
+            packages = listOf("com.amazon.amazonvideo.livingroom", "com.amazon.avod.thirdpartyclient"),
+            flag = Flag.PROVIDER_MODULE_PRIME_VIDEO,
+            capabilities = ProviderContract.Capabilities(),
+        ),
+        ProviderModule(
+            id = ProviderIds.YOUTUBE,
+            label = "YouTube",
+            packages = listOf("com.google.android.youtube.tv", "com.google.android.youtube"),
+            flag = Flag.PROVIDER_MODULE_YOUTUBE,
+            capabilities = ProviderContract.Capabilities(),
+        ),
+        ProviderModule(
+            id = ProviderIds.PARAMOUNT_PLUS,
+            label = "Paramount+",
+            packages = listOf("com.cbs.ott"),
+            flag = Flag.PROVIDER_MODULE_PARAMOUNT_PLUS,
+            capabilities = ProviderContract.Capabilities(),
         ),
     )
 
