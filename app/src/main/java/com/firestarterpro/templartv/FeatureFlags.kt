@@ -76,6 +76,7 @@ enum class Flag(
     TYPE_TO_SEARCH("type_to_search", true, "Type to search", "Typing a letter on a Templar screen opens search."),
     UNIFIED_SEARCH("unified_search", true, "Unified search", "Search apps, shelves, favourites, history and your server together."),
     TMDB_CATALOG("tmdb_catalog", true, "TMDB catalog search", "Search The Movie Database once a key is saved. Search words are sent to TMDB."),
+    PROVIDER_MODULE_PEACOCK("provider_module_peacock", true, "Peacock module", "Use measured Peacock links and title reading."),
     OCR_OBSERVATION("ocr_observation", false, "Screen reading (OCR)", "Opt-in screen text matching for watch history.", experimental = true),
     FOCUSED_TILE_OBSERVATION("focused_tile_observation", false, "Focused tile observation", "Use the focused tile as watch evidence.", experimental = true),
     LOW_CONFIDENCE_REVIEW("low_confidence_review", false, "Review queue", "Send uncertain matches to a review row.", experimental = true),
