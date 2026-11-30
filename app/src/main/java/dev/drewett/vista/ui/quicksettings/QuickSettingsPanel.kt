@@ -234,6 +234,17 @@ fun QuickSettingsBody(
         }
         onDismiss()
     }
+    if (com.firestarterpro.templartv.FeatureFlags.isEnabled(context, com.firestarterpro.templartv.Flag.LAYOUT_BACKUP)) {
+        Tile("Backup & restore", "Layout", R.drawable.ic_settings, Modifier.fillMaxWidth()) {
+            runCatching {
+                context.startActivity(
+                    Intent(context, com.firestarterpro.templartv.backup.BackupActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            onDismiss()
+        }
+    }
     Tile("Reload Templar TV", "", R.drawable.ic_reload, Modifier.fillMaxWidth()) {
         (context as? android.app.Activity)?.recreate()
         onDismiss()

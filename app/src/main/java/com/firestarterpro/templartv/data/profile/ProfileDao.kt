@@ -15,6 +15,9 @@ interface ProfileDao {
     @Query("SELECT * FROM profiles WHERE archived = 0 ORDER BY sort_order ASC, created_at ASC")
     fun observeActive(): Flow<List<ProfileEntity>>
 
+    @Query("SELECT * FROM profiles")
+    suspend fun all(): List<ProfileEntity>
+
     @Query("SELECT * FROM profiles WHERE id = :id")
     suspend fun get(id: String): ProfileEntity?
 

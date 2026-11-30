@@ -356,6 +356,14 @@ private fun TemplarSection(context: Context, onDismiss: () -> Unit) {
         }
         onDismiss()
     }
+    if (com.firestarterpro.templartv.FeatureFlags.isEnabled(context, com.firestarterpro.templartv.Flag.LAYOUT_BACKUP)) {
+        Tile("Backup & restore", "Layout", R.drawable.ic_settings, Modifier.fillMaxWidth()) {
+            runCatching {
+                context.startActivity(Intent(context, com.firestarterpro.templartv.backup.BackupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            onDismiss()
+        }
+    }
     Tile("Turn the quick menu off", if (showGuide) "Hide" else "How", null, Modifier.fillMaxWidth()) { showGuide = !showGuide }
     if (showGuide) {
         Hint("Features > Quick menu > Off brings back the old quick-settings panel. Nothing you set here is lost.")

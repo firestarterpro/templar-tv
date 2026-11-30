@@ -21,6 +21,10 @@ class AppLayoutStore(context: Context) {
         prefs.edit().putStringSet(KEY_HIDDEN, hidden + packageName).apply()
     }
 
+    fun setHidden(packages: Set<String>) {
+        prefs.edit().putStringSet(KEY_HIDDEN, packages.toSet()).apply()
+    }
+
     fun showAll() {
         prefs.edit().putStringSet(KEY_HIDDEN, emptySet()).apply()
     }

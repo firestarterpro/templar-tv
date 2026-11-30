@@ -24,4 +24,10 @@ class FavouritesRepository(private val context: Context) {
             prefs[key] = current
         }
     }
+
+    suspend fun setAll(packages: Set<String>) {
+        context.favouritesDataStore.edit { prefs ->
+            prefs[key] = packages.toSet()
+        }
+    }
 }
