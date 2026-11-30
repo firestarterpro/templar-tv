@@ -5,14 +5,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
@@ -132,11 +134,25 @@ private fun ShortcutsScreen() {
     }
 
     capturedChord?.let { chord ->
-        AlertDialog(
-            onDismissRequest = { capturedChord = null },
-            title = { Text("Choose action for $chord") },
-            text = {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.78f))
+                .padding(32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .background(Color(0xFF151923))
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Choose action for $chord", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                LazyColumn(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     items(ShortcutAction.entries) { action ->
                         Button(
                             onClick = {
@@ -157,33 +173,41 @@ private fun ShortcutsScreen() {
                         }
                     }
                 }
-            },
-            confirmButton = {},
-            dismissButton = {
                 Button(onClick = { capturedChord = null }) { Text("Cancel") }
-            },
-        )
+            }
+        }
     }
 
     val conflict = conflictBinding
     val action = pendingAction
     val chord = capturedChord
     if (conflict != null && action != null && chord != null) {
-        AlertDialog(
-            onDismissRequest = { conflictBinding = null; pendingAction = null },
-            title = { Text("Replace $chord?") },
-            text = { Text("Already used for ${conflict.action.name}. Replace?") },
-            confirmButton = {
-                Button(onClick = {
-                    conflictBinding = null
-                    pendingAction = null
-                    capturedChord = null
-                    scope.launch { data.shortcuts.bind(profileId, chord, ShortcutScope.IN_APP, action) }
-                }) { Text("Replace") }
-            },
-            dismissButton = {
-                Button(onClick = { conflictBinding = null; pendingAction = null }) { Text("Cancel") }
-            },
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.82f))
+                .padding(32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 480.dp)
+                    .background(Color(0xFF151923))
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Replace $chord?", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                Text("Already used for ${conflict.action.name}. Replace?", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = {
+                        conflictBinding = null
+                        pendingAction = null
+                        capturedChord = null
+                        scope.launch { data.shortcuts.bind(profileId, chord, ShortcutScope.IN_APP, action) }
+                    }) { Text("Replace") }
+                    Button(onClick = { conflictBinding = null; pendingAction = null }) { Text("Cancel") }
+                }
+            }
+        }
     }
 }

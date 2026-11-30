@@ -1,6 +1,6 @@
 package com.firestarterpro.templartv.search
 
-import com.firestarterpro.templartv.data.Ordering
+import com.firestarterpro.templartv.data.DedupeKey
 
 /** Pure ranking and deduplication for unified search results. */
 object SearchRanker {
@@ -9,11 +9,11 @@ object SearchRanker {
         raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
     fun rank(query: String, results: List<SearchResult>, subscribed: Set<String>): List<SearchResult> {
-        val normQuery = Ordering.normalizeKey(query)
+        val normQuery = DedupeKey.normalize(query)
         val sorted = results.sortedWith(
             compareBy<SearchResult>(
                 { it.rentOrBuy },
-                { matchTier(Ordering.normalizeKey(it.title), normQuery) },
+                { matchTier(DedupeKey.normalize(it.title), normQuery) },
                 { providerTier(it, subscribed) },
                 { it.title.lowercase() },
             ),
@@ -25,7 +25,7 @@ object SearchRanker {
             if (r.tmdbId > 0L) {
                 if (!seenTmdb.add(r.tmdbId)) continue
             } else {
-                val key = Ordering.normalizeKey(r.title) + "|" + r.type.lowercase()
+                val key = DedupeKey.normalize(r.title) + "|" + r.type.lowercase()
                 if (!seenTitleType.add(key)) continue
             }
             out.add(r)

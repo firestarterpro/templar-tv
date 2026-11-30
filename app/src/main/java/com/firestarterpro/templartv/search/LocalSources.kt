@@ -1,22 +1,22 @@
 package com.firestarterpro.templartv.search
 
 import android.content.Context
-import com.firestarterpro.templartv.data.Ordering
+import com.firestarterpro.templartv.data.DedupeKey
 import com.firestarterpro.templartv.data.ProviderIds
 import com.firestarterpro.templartv.data.TemplarData
 import com.firestarterpro.templartv.domain.AppEntry
-import com.firestarterpro.templartv.domain.ContentItem
+import com.firestarterpro.templartv.domain.ContentCard
 import kotlinx.coroutines.flow.first
 
 /** Offline local search across apps, provider rows, shelves, favourites, and recent watch history. */
 class LocalSources(
     private val context: Context,
     private val apps: List<AppEntry>,
-    private val content: List<ContentItem>,
+    private val content: List<ContentCard>,
 ) : SearchSource {
 
     override suspend fun search(query: String): List<SearchResult> {
-        val norm = Ordering.normalizeKey(query)
+        val norm = DedupeKey.normalize(query)
         if (norm.isEmpty()) return emptyList()
 
         val out = ArrayList<SearchResult>()
@@ -24,7 +24,7 @@ class LocalSources(
         val pid = data.profiles.activeProfileId.value
 
         for (app in apps) {
-            if (Ordering.normalizeKey(app.label).contains(norm)) {
+            if (DedupeKey.normalize(app.label).contains(norm)) {
                 out.add(
                     SearchResult(
                         title = app.label,
@@ -39,15 +39,15 @@ class LocalSources(
         }
 
         for (item in content) {
-            if (Ordering.normalizeKey(item.title).contains(norm)) {
+            if (DedupeKey.normalize(item.title).contains(norm)) {
                 out.add(
                     SearchResult(
                         title = item.title,
                         source = SearchSourceId.PROVIDER_ROW,
                         link = LinkKind.OPEN_TITLE,
                         type = "provider_row",
-                        providerId = item.packageName,
-                        artwork = item.imageUrl ?: "",
+                        providerId = item.packageName.orEmpty(),
+                        artwork = "",
                         ref = item.id.toString(),
                     ),
                 )
@@ -57,7 +57,7 @@ class LocalSources(
         for (provider in ProviderIds.PRIORITY) {
             val entries = data.shelves.observeShelf(pid, provider, 100).first()
             for (e in entries) {
-                if (Ordering.normalizeKey(e.title).contains(norm)) {
+                if (DedupeKey.normalize(e.title).contains(norm)) {
                     out.add(
                         SearchResult(
                             title = e.title,
@@ -76,7 +76,7 @@ class LocalSources(
 
         val favs = data.favourites.observe(pid).first()
         for (f in favs) {
-            if (Ordering.normalizeKey(f.title).contains(norm)) {
+            if (DedupeKey.normalize(f.title).contains(norm)) {
                 out.add(
                     SearchResult(
                         title = f.title,
@@ -94,15 +94,15 @@ class LocalSources(
 
         val history = data.history.observeRecent(pid, 200).first()
         for (h in history) {
-            if (Ordering.normalizeKey(h.title).contains(norm)) {
+            if (DedupeKey.normalize(h.canonicalTitle).contains(norm)) {
                 out.add(
                     SearchResult(
-                        title = h.title,
+                        title = h.canonicalTitle,
                         source = SearchSourceId.HISTORY,
                         link = if (h.provider.isNotEmpty()) LinkKind.OPEN_APP else LinkKind.INFO_ONLY,
                         type = h.contentType,
                         providerId = h.provider,
-                        artwork = h.artworkRef,
+                        artwork = "",
                         tmdbId = h.tmdbId,
                         ref = h.id.toString(),
                     ),

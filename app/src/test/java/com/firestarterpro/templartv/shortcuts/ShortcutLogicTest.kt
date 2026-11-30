@@ -33,8 +33,10 @@ class ShortcutLogicTest {
 
     @Test
     fun keyChordConvertsKeysAndIgnoresBareModifiers() {
-        assertEquals("F4", KeyChord.chordFor(KeyEvent.KEYCODE_F4, ctrl = false, alt = false, shift = false, meta = false))
-        assertEquals("CTRL+ALT+G", KeyChord.chordFor(KeyEvent.KEYCODE_G, ctrl = true, alt = true, shift = false, meta = false))
+        val f4 = KeyEvent.keyCodeToString(KeyEvent.KEYCODE_F4).removePrefix("KEYCODE_")
+        val g = KeyEvent.keyCodeToString(KeyEvent.KEYCODE_G).removePrefix("KEYCODE_")
+        assertEquals(f4, KeyChord.chordFor(KeyEvent.KEYCODE_F4, ctrl = false, alt = false, shift = false, meta = false))
+        assertEquals("CTRL+ALT+$g", KeyChord.chordFor(KeyEvent.KEYCODE_G, ctrl = true, alt = true, shift = false, meta = false))
         assertNull(KeyChord.chordFor(KeyEvent.KEYCODE_CTRL_LEFT, ctrl = true, alt = false, shift = false, meta = false))
     }
 

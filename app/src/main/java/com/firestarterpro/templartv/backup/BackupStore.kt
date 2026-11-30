@@ -68,7 +68,7 @@ object BackupStore {
         }
 
         val appLayout = AppLayoutStore(context)
-        val activeProfileId = ActiveProfileStore(context).get()
+        val activeProfileId = TemplarData.get(context).profiles.activeProfileId.value
         val favApps = FavouritesRepository(context).favourites.first()
         val theme = SettingsRepository(context).themeMode.first().name
         val appVersion = runCatching {
@@ -194,6 +194,7 @@ object BackupStore {
             runCatching { ThemeMode.valueOf(backup.themeMode) }.getOrNull()?.let {
                 SettingsRepository(context).setThemeMode(it)
             }
+            Unit
         }
     }
 

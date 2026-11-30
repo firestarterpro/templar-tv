@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,7 +38,7 @@ import com.firestarterpro.templartv.Flag
 import com.firestarterpro.templartv.data.TemplarData
 import com.firestarterpro.templartv.data.settings.SettingKeys
 import com.firestarterpro.templartv.domain.AppEntry
-import com.firestarterpro.templartv.domain.ContentItem
+import com.firestarterpro.templartv.domain.ContentCard
 import com.firestarterpro.templartv.jellyfin.JellyfinClient
 import com.firestarterpro.templartv.jellyfin.JellyfinConfig
 import com.firestarterpro.templartv.jellyfin.JellyfinPlayerActivity
@@ -49,10 +49,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun UnifiedSearchScreen(
     apps: List<AppEntry>,
-    content: List<ContentItem>,
+    content: List<ContentCard>,
     initialQuery: String = "",
     onLaunchApp: (AppEntry) -> Unit,
-    onLaunchContent: (ContentItem) -> Unit,
+    onLaunchContent: (ContentCard) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -133,13 +133,15 @@ fun UnifiedSearchScreen(
             TmdbSetupBanner(onSaved = { showTmdbSetup = false })
         }
 
-        OutlinedTextField(
+        BasicTextField(
             value = query,
             onValueChange = { query = it },
             singleLine = true,
-            label = { Text("Title, app, or show") },
+            textStyle = MaterialTheme.typography.titleMedium.copy(color = Color.White),
             modifier = Modifier
                 .fillMaxWidth()
+                .background(Color(0xFF1A202C))
+                .padding(14.dp)
                 .onPreviewKeyEvent { ev ->
                     if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
                         focusManager.moveFocus(FocusDirection.Down)
@@ -169,22 +171,24 @@ fun UnifiedSearchScreen(
                 Button(
                     onClick = {
                         when (r.source) {
-                            SearchSourceId.APP -> apps.firstOrNull { it.packageName == r.ref }?.let(onLaunchApp)
-                            SearchSourceId.PROVIDER_ROW -> content.firstOrNull { it.id.toString() == r.ref }?.let(onLaunchContent)
-                            SearchSourceId.JELLYFIN -> if (r.link == LinkKind.PLAY_IN_TEMPLAR) {
-                                val cfg = JellyfinConfig(context)
-                                val jfItem = com.firestarterpro.templartv.jellyfin.JellyfinItem(
-                                    id = r.ref,
-                                    title = r.title,
-                                    subtitle = "",
-                                    imageUrl = r.artwork,
-                                    type = r.type,
-                                )
-                                JellyfinPlayerActivity.play(context, cfg, listOf(jfItem), jfItem)
+                            SearchSourceId.APP -> { apps.firstOrNull { it.packageName == r.ref }?.let(onLaunchApp) }
+                            SearchSourceId.PROVIDER_ROW -> { content.firstOrNull { it.id.toString() == r.ref }?.let(onLaunchContent) }
+                            SearchSourceId.JELLYFIN -> {
+                                if (r.link == LinkKind.PLAY_IN_TEMPLAR) {
+                                    val cfg = JellyfinConfig(context)
+                                    val jfItem = com.firestarterpro.templartv.jellyfin.JellyfinItem(
+                                        id = r.ref,
+                                        title = r.title,
+                                        subtitle = "",
+                                        imageUrl = r.artwork,
+                                        type = r.type,
+                                    )
+                                    JellyfinPlayerActivity.play(context, cfg, listOf(jfItem), jfItem)
+                                }
                             }
                             else -> {
-                                val pkg = ProviderCatalog.packagesFor(r.providerId).firstOrNull {
-                                    context.packageManager.getLeanbackLaunchIntentForPackage(it) != null
+                                val pkg = ProviderCatalog.packagesFor(r.providerId).firstOrNull { p ->
+                                    context.packageManager.getLeanbackLaunchIntentForPackage(p) != null
                                 }
                                 if (pkg != null) {
                                     val intent = context.packageManager.getLeanbackLaunchIntentForPackage(pkg)
