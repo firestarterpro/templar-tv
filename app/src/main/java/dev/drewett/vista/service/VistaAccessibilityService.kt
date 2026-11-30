@@ -63,10 +63,11 @@ class VistaAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    /** Only ask the system for key events while Settings key capture is on. */
+    /** Only ask the system for key events while Settings key capture or global shortcuts is on. */
     private fun applyKeyFilter() {
         val info = serviceInfo ?: return
-        val wanted = FeatureFlags.isEnabled(this, Flag.SETTINGS_KEY_CAPTURE)
+        val wanted = FeatureFlags.isEnabled(this, Flag.SETTINGS_KEY_CAPTURE) ||
+            FeatureFlags.isEnabled(this, Flag.GLOBAL_SHORTCUTS)
         val has = info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS != 0
         if (wanted == has) return
         info.flags = if (wanted) {
@@ -190,8 +191,35 @@ class VistaAccessibilityService : AccessibilityService() {
                 return true // consume both down and up so the system dashboard doesn't also open
             }
         }
+        if (FeatureFlags.isEnabled(this, Flag.GLOBAL_SHORTCUTS)) {
+            val chord = com.firestarterpro.templartv.shortcuts.KeyChord.chordFor(
+                event.keyCode,
+                event.isCtrlPressed,
+                event.isAltPressed,
+                event.isShiftPressed,
+                event.isMetaPressed,
+            )
+            if (chord != null) {
+                val bindings = globalBindingsCache
+                val match = com.firestarterpro.templartv.shortcuts.ShortcutResolver.resolve(
+                    chord = chord,
+                    scope = com.firestarterpro.templartv.data.shortcuts.ShortcutScope.GLOBAL,
+                    bindings = bindings,
+                    textFieldFocused = false,
+                )
+                if (match != null) {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        com.firestarterpro.templartv.shortcuts.ShortcutExecutor.execute(this, match)
+                    }
+                    return true
+                }
+            }
+        }
         return false
     }
+
+    @Volatile
+    private var globalBindingsCache: List<com.firestarterpro.templartv.data.shortcuts.ShortcutBinding> = emptyList()
 
     private fun openQuickMenu() {
         QuickMenuController.openOrLegacy(this)

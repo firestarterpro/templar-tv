@@ -20,12 +20,20 @@ object HomeActions {
     private val _openRowManager = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val _openViewPicker = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val _cycleView = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+    private val _focusRow = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    private val _moveTile = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+    private val _openShortcutSheet = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val _openSearch = MutableSharedFlow<String>(extraBufferCapacity = 1)
     private val pending = AtomicReference<HomeRequest?>(null)
 
     val openRowManager: SharedFlow<Unit> = _openRowManager.asSharedFlow()
     val openViewPicker: SharedFlow<Unit> = _openViewPicker.asSharedFlow()
     /** +1 for the next view, -1 for the previous one. */
     val cycleView: SharedFlow<Int> = _cycleView.asSharedFlow()
+    val focusRow: SharedFlow<String> = _focusRow.asSharedFlow()
+    val moveTile: SharedFlow<Int> = _moveTile.asSharedFlow()
+    val openShortcutSheet: SharedFlow<Unit> = _openShortcutSheet.asSharedFlow()
+    val openSearch: SharedFlow<String> = _openSearch.asSharedFlow()
 
     fun openRowManager() {
         if (_openRowManager.subscriptionCount.value > 0) _openRowManager.tryEmit(Unit) else pending.set(HomeRequest.ROW_MANAGER)
@@ -46,4 +54,20 @@ object HomeActions {
 
     /** The request made while no home screen was listening, at most once. */
     fun consumePending(): HomeRequest? = pending.getAndSet(null)
+
+    fun focusRow(rowId: String) {
+        _focusRow.tryEmit(rowId)
+    }
+
+    fun moveTile(delta: Int) {
+        if (delta != 0) _moveTile.tryEmit(delta)
+    }
+
+    fun openShortcutSheet() {
+        _openShortcutSheet.tryEmit(Unit)
+    }
+
+    fun openSearch(initialQuery: String = "") {
+        _openSearch.tryEmit(initialQuery)
+    }
 }

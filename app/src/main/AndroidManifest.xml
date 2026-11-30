@@ -95,6 +95,11 @@
             android:exported="false"
             android:theme="@style/Theme.Vista" />
 
+        <activity
+            android:name=".shortcuts.ShortcutsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Vista" />
+
         <!-- Captures the Settings/dashboard key globally to open quick settings (enabled via adb) -->
         <service
             android:name=".service.VistaAccessibilityService"

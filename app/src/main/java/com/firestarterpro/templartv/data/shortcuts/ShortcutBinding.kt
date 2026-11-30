@@ -21,6 +21,7 @@ enum class ShortcutScope { IN_APP, GLOBAL }
 enum class ShortcutAction {
     OPEN_APP, OPEN_SHELF, OPEN_FAVOURITES, VOICE_SEARCH, QUICK_MENU, GOOGLE_HOME_PANEL,
     GOOGLE_TV_HOME, PLAY_PAUSE, BACK_TO_TEMPLAR, TOGGLE_FEATURE,
+    SHORTCUT_SHEET, MOVE_TILE_BACK, MOVE_TILE_FORWARD,
 }
 
 /** A key or chord bound to an action, per profile. Removed bindings stay and can be restored. */
@@ -87,7 +88,7 @@ object Chords {
     private val MODIFIER_ORDER = listOf("CTRL", "ALT", "SHIFT", "META")
 
     /** Keys Templar never binds, in any scope: they belong to the system or to Gemini. */
-    val RESERVED = setOf("HOME", "BACK", "POWER", "ASSIST", "VOICE_ASSIST", "SETTINGS", "VOLUME_UP", "VOLUME_DOWN", "VOLUME_MUTE")
+    val RESERVED = setOf("HOME", "BACK", "ESCAPE", "POWER", "ASSIST", "VOICE_ASSIST", "SETTINGS", "VOLUME_UP", "VOLUME_DOWN", "VOLUME_MUTE")
 
     /** "ctrl + f4", "F4+Ctrl" and "CTRL+F4" all become "CTRL+F4". Returns null for an empty chord. */
     fun canonical(text: String): String? {

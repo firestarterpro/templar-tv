@@ -47,4 +47,34 @@ class ShortcutRepository(
     }
 
     suspend fun changedSince(profileId: String, since: Long): List<ShortcutBinding> = dao.changedSince(profileId, since)
+
+    /** Seeds default in-app shortcuts only when no row exists for that chord (so removed bindings stay removed). */
+    suspend fun seedDefaults(profileId: String) {
+        val now = clock()
+        for ((chord, action) in DEFAULT_IN_APP) {
+            if (dao.find(profileId, chord, ShortcutScope.IN_APP) == null) {
+                dao.insert(
+                    ShortcutBinding(
+                        profileId = profileId,
+                        chord = chord,
+                        scope = ShortcutScope.IN_APP,
+                        action = action,
+                        updatedAt = now,
+                    ),
+                )
+            }
+        }
+    }
+
+    companion object {
+        val DEFAULT_IN_APP = listOf(
+            "F1" to ShortcutAction.SHORTCUT_SHEET,
+            "F2" to ShortcutAction.QUICK_MENU,
+            "F3" to ShortcutAction.VOICE_SEARCH,
+            "F4" to ShortcutAction.OPEN_FAVOURITES,
+            "CTRL+ALT+G" to ShortcutAction.GOOGLE_HOME_PANEL,
+            "CTRL+DPAD_LEFT" to ShortcutAction.MOVE_TILE_BACK,
+            "CTRL+DPAD_RIGHT" to ShortcutAction.MOVE_TILE_FORWARD,
+        )
+    }
 }

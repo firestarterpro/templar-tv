@@ -95,6 +95,7 @@ class BigBoxViewModel(application: Application) : AndroidViewModel(application) 
             // The app never seeded the default rows before this screen; do it once, safely.
             runCatching {
                 data.profiles.ensureDefault()
+                data.shortcuts.seedDefaults(profileId.value)
                 if (profileId.value != com.firestarterpro.templartv.data.ProfileIds.DEFAULT) data.rows.ensureDefaults(profileId.value)
                 moveAppsLeftOnce()
             }.onFailure { failed.value = true }

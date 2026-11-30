@@ -45,6 +45,16 @@ fun VistaRoot(themeMode: ThemeMode, onCycleTheme: () -> Unit) {
         initialValue = FeatureFlags.isEnabled(context, Flag.QUICK_MENU),
     )
     var quickMenuOpen by remember { mutableStateOf(false) }
+    var shortcutSheetOpen by remember { mutableStateOf(false) }
+    val templarData = remember(context) { com.firestarterpro.templartv.data.TemplarData.get(context) }
+    val activeProfileId by templarData.profiles.activeProfileId.collectAsState()
+    val shortcutBindings by templarData.shortcuts.observe(activeProfileId).collectAsState(initial = emptyList())
+    val keyboardShortcutsOn by FeatureFlags.observe(context).collectAsState(initial = emptyMap())
+    LaunchedEffect(Unit) {
+        com.firestarterpro.templartv.home.HomeActions.openShortcutSheet.collect {
+            shortcutSheetOpen = true
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -58,6 +68,43 @@ fun VistaRoot(themeMode: ThemeMode, onCycleTheme: () -> Unit) {
                     Key.DirectionLeft -> audio?.playSoundEffect(AudioManager.FX_FOCUS_NAVIGATION_LEFT)
                     Key.DirectionRight -> audio?.playSoundEffect(AudioManager.FX_FOCUS_NAVIGATION_RIGHT)
                     Key.DirectionCenter, Key.Enter -> audio?.playSoundEffect(AudioManager.FX_KEY_CLICK)
+                }
+                if (shortcutSheetOpen && event.key == Key.Back) {
+                    shortcutSheetOpen = false
+                    return@onPreviewKeyEvent true
+                }
+                val shortcutsEnabled = keyboardShortcutsOn[Flag.KEYBOARD_SHORTCUTS]
+                    ?: FeatureFlags.isEnabled(context, Flag.KEYBOARD_SHORTCUTS)
+                if (shortcutsEnabled) {
+                    val native = event.nativeKeyEvent
+                    val chord = com.firestarterpro.templartv.shortcuts.KeyChord.chordFor(
+                        native.keyCode,
+                        native.isCtrlPressed,
+                        native.isAltPressed,
+                        native.isShiftPressed,
+                        native.isMetaPressed,
+                    )
+                    if (chord != null) {
+                        val match = com.firestarterpro.templartv.shortcuts.ShortcutResolver.resolve(
+                            chord = chord,
+                            scope = com.firestarterpro.templartv.data.shortcuts.ShortcutScope.IN_APP,
+                            bindings = shortcutBindings,
+                            textFieldFocused = false,
+                        )
+                        if (match != null && com.firestarterpro.templartv.shortcuts.ShortcutExecutor.execute(context, match)) {
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
+                val typeToSearchEnabled = keyboardShortcutsOn[Flag.TYPE_TO_SEARCH]
+                    ?: FeatureFlags.isEnabled(context, Flag.TYPE_TO_SEARCH)
+                if (typeToSearchEnabled) {
+                    val native = event.nativeKeyEvent
+                    val ch = native.unicodeChar.toChar()
+                    if (!native.isCtrlPressed && !native.isAltPressed && !native.isMetaPressed && (ch.isLetter() || ch == '/')) {
+                        com.firestarterpro.templartv.home.HomeActions.openSearch(ch.toString())
+                        return@onPreviewKeyEvent true
+                    }
                 }
                 if (quickMenuOn) {
                     // Templar's own key handling (never the accessibility service, never Home).
@@ -104,6 +151,12 @@ fun VistaRoot(themeMode: ThemeMode, onCycleTheme: () -> Unit) {
                 themeMode = themeMode,
                 onCycleTheme = onCycleTheme,
                 onDismiss = { quickSettingsOpen = false },
+            )
+        }
+        if (shortcutSheetOpen) {
+            com.firestarterpro.templartv.shortcuts.ShortcutSheetOverlay(
+                bindings = shortcutBindings,
+                onDismiss = { shortcutSheetOpen = false },
             )
         }
     }

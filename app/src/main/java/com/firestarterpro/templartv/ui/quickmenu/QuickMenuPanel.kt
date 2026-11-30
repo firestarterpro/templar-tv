@@ -356,6 +356,14 @@ private fun TemplarSection(context: Context, onDismiss: () -> Unit) {
         }
         onDismiss()
     }
+    if (com.firestarterpro.templartv.FeatureFlags.isEnabled(context, com.firestarterpro.templartv.Flag.KEYBOARD_SHORTCUTS)) {
+        Tile("Keyboard shortcuts", "Edit", R.drawable.ic_settings, Modifier.fillMaxWidth()) {
+            runCatching {
+                context.startActivity(Intent(context, com.firestarterpro.templartv.shortcuts.ShortcutsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            onDismiss()
+        }
+    }
     if (com.firestarterpro.templartv.FeatureFlags.isEnabled(context, com.firestarterpro.templartv.Flag.LAYOUT_BACKUP)) {
         Tile("Backup & restore", "Layout", R.drawable.ic_settings, Modifier.fillMaxWidth()) {
             runCatching {
@@ -409,7 +417,7 @@ private fun Footer(googleHomeRequester: FocusRequester, context: Context, onDism
                             if (GoogleHomeHandoff.openGoogleHome(context)) onDismiss()
                             else hint = "Hold the Home button to open Google Home."
                         FooterItem.GOOGLE_TV_HOME ->
-                            if (openGoogleTvHome(context)) onDismiss()
+                            if (com.firestarterpro.templartv.google.GoogleTvHome.open(context)) onDismiss()
                             else hint = "Press Home and pick Google TV Home, or set it in Settings > Apps > Default apps > Home app."
                         FooterItem.TEMPLAR_HOME -> onTemplarHome()
                     }

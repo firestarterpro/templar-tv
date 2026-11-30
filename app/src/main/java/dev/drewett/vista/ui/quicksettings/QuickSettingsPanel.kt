@@ -234,6 +234,17 @@ fun QuickSettingsBody(
         }
         onDismiss()
     }
+    if (com.firestarterpro.templartv.FeatureFlags.isEnabled(context, com.firestarterpro.templartv.Flag.KEYBOARD_SHORTCUTS)) {
+        Tile("Keyboard shortcuts", "Edit", R.drawable.ic_settings, Modifier.fillMaxWidth()) {
+            runCatching {
+                context.startActivity(
+                    Intent(context, com.firestarterpro.templartv.shortcuts.ShortcutsActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            onDismiss()
+        }
+    }
     if (com.firestarterpro.templartv.FeatureFlags.isEnabled(context, com.firestarterpro.templartv.Flag.LAYOUT_BACKUP)) {
         Tile("Backup & restore", "Layout", R.drawable.ic_settings, Modifier.fillMaxWidth()) {
             runCatching {
