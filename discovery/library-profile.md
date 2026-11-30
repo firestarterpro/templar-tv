@@ -1,0 +1,138 @@
+# Library profile
+
+10276 tracks. Genres and years come from tags and matches, so weakly matched files may be mislabelled.
+
+## Top artists
+- Snoop Dogg: 212
+- DMX: 189
+- Tommy Wright III: 162
+- 8ball & Mjg: 158
+- Lil Wayne: 158
+- Gucci Mane: 157
+- Three 6 Mafia: 150
+- Method Man: 138
+- Kirk Franklin: 136
+- Prince: 136
+- OutKast: 133
+- Brandy: 128
+- The Roots: 124
+- Brian McKnight: 112
+- Trick Daddy: 111
+- Cam’ron: 100
+- Kanye West: 93
+- Aaliyah: 92
+- Jagged Edge: 92
+- Creedence Clearwater Revival: 88
+- UGK: 87
+- Gym Class Heroes: 84
+- Big Tymers: 83
+- Destiny’s Child: 81
+- M83: 81
+- Sade: 81
+- Anthony Hamilton: 78
+- Dead Prez: 78
+- Beyoncé: 76
+- Chamillionaire: 74
+- Eminem: 73
+- Webbie: 72
+- Doja Cat: 70
+- Taylor Swift: 69
+- Blackstreet: 68
+- Spice Girls: 68
+- Birdman: 66
+- SZA: 66
+- Jason Aldean: 65
+- Summer Walker: 64
+- Cam'ron: 63
+- R. Kelly: 63
+- Kid Cudi: 63
+- Nate Dogg: 63
+- Destiny's Child: 61
+- Big Moe: 60
+- Carl Thomas: 60
+- India.Arie: 60
+- Commercial: 58
+- Juvenile: 58
+- Twista: 58
+- Miranda Lambert: 56
+- Bone Thugs-N-Harmony: 55
+- Bullet for My Valentine: 54
+- Migos: 53
+- Papoose: 53
+- DJ Screw: 52
+- Michael Jackson: 52
+
+## Genres (first genre per track)
+- Rap: 1664
+- R&B: 1593
+- Hip-Hop: 1179
+- (none): 488
+- Pop: 449
+- Hip-Hop/Rap: 441
+- Country: 321
+- Rock: 311
+- Other: 188
+- Funk: 188
+- Rap/Hip Hop: 187
+- Jazz: 187
+- Memphis Rap: 185
+- R&B/Soul: 165
+- Rap & Hip-Hop: 160
+- Hip Hop/Rap: 151
+- Rap/R&B: 147
+- Hip Hop: 122
+- Alternative: 110
+- Divers: 100
+- Soul: 97
+- Soundtrack: 86
+- Rap/Hip-Hop: 85
+- Gospel: 77
+- Soft Jazz: 71
+- Electro: 59
+- Dance: 55
+- Metalcore: 53
+- Psychedelic Rock: 44
+- Rock/Pop: 41
+
+## Decades
+- (unknown): 525
+- 1950s: 12
+- 1960s: 72
+- 1970s: 112
+- 1980s: 121
+- 1990s: 1697
+- 2000s: 4649
+- 2010s: 2152
+- 2020s: 936
+
+## Biggest genre and decade pockets, with leading artists
+- Rap, 2000s (953): Trick Daddy, 8ball & Mjg, Snoop Dogg, Birdman, UGK, Cam'ron, DMX, Dead Prez
+- R&B, 2000s (796): Anthony Hamilton, Destiny’s Child, Jagged Edge, Brian McKnight, Aaliyah, Carl Thomas, Keyshia Cole, Destiny's Child - Live In Atlanta 2006
+- Hip-Hop, 2000s (708): Lil Wayne, OutKast, Kanye West, The Roots, Nas, Birdman & Lil Wayne, DMX, Cam’ron
+- Rap, 1990s (453): Snoop Dogg, Three 6 Mafia, 8ball & Mjg, UGK, DMX, Juvenile, Trick Daddy, Eve
+- R&B, 1990s (359): Brian McKnight, Blackstreet, Aaliyah, Ohio Players, Destiny's Child, R. Kelly, Jagged Edge, Maze
+- Hip-Hop/Rap, 2010s (252): Gucci Mane, Webbie, Juice WRLD, YoungBoy Never Broke Again, Migos, Lil Wayne, Future & Juice WRLD, Ye
+- Hip-Hop, 1990s (244): The Roots, Method Man, OutKast, Bone Thugs-N-Harmony, Cam’ron, Lil Wayne, Haiku d’Etat, Pharoahe Monch
+- Rock, 2000s (217): Creedence Clearwater Revival, Rebel Son, CKY, Whitesnake, The Doors, Creed, N*E*R*D, Paramore
+- R&B, 2010s (206): Doja Cat, SZA, Rihanna, Brandy, Destiny's Child, Ledisi, Andra Day, Jaheim
+- Hip-Hop, 2010s (186): Method Man, Tech N9ne, Boosie Badazz, 8ball & Mjg, Migos, dead prez, Method Man, Ghostface Killah & Raekwon, N*E*R*D
+- Jazz, 2010s (178): Various Artist, Ella Fitzgerald & Louis Armstrong, George Kahn, Sammy Davis Jr.
+- Pop, 2000s (177): Beyoncé, Natasha Bedingfield, Kirk Franklin presents One Nation Crew, Kirk Franklin, Keri Hilson, Michael Jackson, Jamiroquai, Spice Girls
+- Rap, 2010s (175): Kid Cudi, Tech N9ne, DMX, Dorrough, Big Boi, Migos, Nate Dogg, 8ball & Mjg
+- Country, 2010s (145): Miranda Lambert, Jason Aldean, Taylor Swift, Brad Paisley, Eric Church, Billy Currington, Justin Moore, Luke Combs
+- Memphis Rap, 1990s (140): Tommy Wright III, DJ Tommy Wright, Playa Fly, Mac T-Dog, Mr. Tinimaine, Project Pimp, Willett Klick
+- (none), (unknown) (133): Gucci Mane, Chamillionaire, Paul Wall & Chamillionaire, Spice Girls, Eminem, Aaliyah , Harmonium
+- Rap/Hip Hop, 2020s (129): Future, Kid Cudi, Pop Smoke, DMX, Nicki Minaj, Doja Cat, Drake, Gunna
+- (none), 2010s (127): Ye, Field Mob, Summer Walker, Blake Shelton, Brett Young, Carly Pearce, Carrie Underwood
+- Pop, 2010s (121): Rihanna, Beyoncé, Taylor Swift, Estelle, Enya, Harry Styles, Aretha Franklin, Bing Crosby
+- (none), 2020s (119): M83, Morgan Wallen, Luke Combs, Bailey Zimmerman, Jordan Davis, Kane Brown, Lainey Wilson
+- R&B/Soul, 2010s (118): Musiq Soulchild, dvsn, R. Kelly, India.Arie, Dwele, Ledisi, Mýa, Surfaces
+- Country, 2000s (112): Jason Aldean, Eric Church, Taylor Swift, K-Rose, Statler Brothers, Asleep At The Wheel, Conway Twitty & Loretta Lynn, Craig Morgan
+- Rap & Hip-Hop, 2000s (107): DMX, OutKast, Boss Hogg Outlawz, Rich Boy, k‐os, Eminem
+- Funk, 2000s (106): Prince, Bria Valente, Bounce FM, Ohio Players, Cameo, Dazz Band, Fatback, George Clinton
+- Other, 2000s (103): Commercial, Truth Hurts, Aaliyah, K-Os, Eminem, Lil' Flip, CKY, Fabo Ft. Young Dro
+- Divers, 2020s (100): 
+- Hip Hop/Rap, 2000s (91): Cam’ron, Gemini, JAŸ-Z, 9th Wonder, Gym Class Heroes, Jay-Z, Murs & 9th Wonder, Common
+- R&B, 2020s (89): Summer Walker, Brandy, SZA, Tyla, 4batz, All Saints, All-4-One
+- (none), 2000s (87): The Isley Brothers, Nate Dogg, Cam’ron, Twista, N.E.R.D., Justin Nozuka, Cat Stevens
+- Pop, 2020s (83): Doja Cat, Olivia Rodrigo, Ariana Grande, Tyla, Taylor Swift, Dua Lipa, Benson Boone
