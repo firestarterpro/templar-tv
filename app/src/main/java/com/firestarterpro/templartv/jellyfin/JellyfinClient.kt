@@ -42,6 +42,9 @@ data class JellyfinItem(
     val type: String = "",
     /** True for things that hold other things (series, seasons, albums). */
     val isFolder: Boolean = false,
+    val positionMs: Long = 0L,
+    val runtimeMs: Long = 0L,
+    val played: Boolean = false,
 )
 
 /** [collectionType] is the Jellyfin library type that holds this kind of item. */
@@ -163,6 +166,10 @@ object JellyfinClient {
             else -> ""
         }
         val title = optString("Name", id).let { if (type == "Audio" && index > 0) "$index. $it" else it }
+        val runtimeMs = optLong("RunTimeTicks", 0L) / JellyfinSyncRules.TICKS_PER_MS
+        val userData = optJSONObject("UserData")
+        val positionMs = (userData?.optLong("PlaybackPositionTicks", 0L) ?: 0L) / JellyfinSyncRules.TICKS_PER_MS
+        val played = userData?.optBoolean("Played", false) ?: false
         return JellyfinItem(
             id = id,
             title = title,
@@ -170,11 +177,55 @@ object JellyfinClient {
             imageUrl = "$base/Items/$id/Images/Primary?maxWidth=420",
             type = type,
             isFolder = optBoolean("IsFolder", false),
+            positionMs = positionMs,
+            runtimeMs = runtimeMs,
+            played = played,
         )
     }
 
     /** Direct stream of the original file. Needs [authHeader] on the request. */
     fun streamUrl(config: JellyfinConfig, item: JellyfinItem): String = streamUrl(config.serverUrl, item)
+
+    suspend fun savePosition(config: JellyfinConfig, itemId: String, positionMs: Long): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val uid = userId(config)
+            val body = JSONObject().put("PlaybackPositionTicks", JellyfinSyncRules.msToTicks(positionMs))
+            request("POST", "${config.serverUrl}/UserItems/$itemId/UserData?userId=$uid", config.apiKey, body)
+            Unit
+        }
+    }
+
+    suspend fun setPlayed(config: JellyfinConfig, itemId: String, played: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val uid = userId(config)
+            val method = if (played) "POST" else "DELETE"
+            request(method, "${config.serverUrl}/UserPlayedItems/$itemId?userId=$uid", config.apiKey, null)
+            Unit
+        }
+    }
+
+    private fun request(method: String, url: String, key: String, body: JSONObject?): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = method
+            c.connectTimeout = 6_000
+            c.readTimeout = 15_000
+            c.setRequestProperty("Authorization", authHeader(key))
+            c.setRequestProperty("X-Emby-Token", key)
+            c.setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                c.setRequestProperty("Content-Type", "application/json")
+                c.doOutput = true
+                c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            }
+            val code = c.responseCode
+            if (code == 401 || code == 403) error("Jellyfin rejected the key (HTTP $code)")
+            if (code !in 200..299) error("Jellyfin answered HTTP $code")
+            return c.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            c.disconnect()
+        }
+    }
 
     fun streamUrl(base: String, item: JellyfinItem): String =
         if (item.type == "Audio") "$base/Audio/${item.id}/stream?static=true"
