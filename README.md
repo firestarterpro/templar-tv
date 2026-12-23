@@ -1,8 +1,10 @@
-# Vista
+# Templar TV
 
 A home-screen launcher for Android TV and Google TV, written in Kotlin with Jetpack Compose for TV.
 
-Vista replaces the stock launcher with a faster, ad-free home screen that adapts its theme to the
+Templar TV is a fork of [Vista](https://github.com/kierandrewett/vista) (MIT). The code and some class names still say Vista.
+
+It replaces the stock launcher with a faster, ad-free home screen that adapts its theme to the
 room and surfaces content from the apps already installed on the device. It was written for a
 projector that is unreadable under the stock dark-only interface in daylight.
 
@@ -10,7 +12,7 @@ projector that is unreadable under the stock dark-only interface in daylight.
 
 ## Overview
 
-Vista is built around three goals:
+Templar TV is built around three goals:
 
 - **Readability.** The theme follows the system day/night state — light during the day for projector
   use, dark at night.
@@ -49,11 +51,11 @@ Targets API 34 and runs on a 1 GB-RAM Google TV stick.
 
 - **Content rows.** Reading another application's published channels and programs requires
   `android.permission.READ_TV_LISTINGS`. The permission is `dangerous` rather than signature-level,
-  so it can be granted with `pm grant`. Vista queries `WatchNextPrograms` and `PreviewPrograms` and
+  so it can be granted with `pm grant`. Templar TV queries `WatchNextPrograms` and `PreviewPrograms` and
   renders posters using each entry's `COLUMN_INTENT_URI`. The system-aggregated watch-next table
   requires `ACCESS_ALL_EPG_DATA` (signature/privileged) and is not used.
 - **Recently used.** Google TV does not return `UsageStatsManager` data to third-party launchers, so
-  "Jump back in" is derived from Vista's own launch history, persisted with DataStore.
+  "Jump back in" is derived from Templar TV's own launch history, persisted with DataStore.
 - **Icons.** Application icons are loaded at `DENSITY_XXXHIGH` to stay sharp at large and circular
   sizes.
 
@@ -62,16 +64,15 @@ Targets API 34 and runs on a 1 GB-RAM Google TV stick.
 Requires JDK 17, the Android SDK (platform 34, build-tools 34.0.0) and `adb`.
 
 ```bash
-git clone https://github.com/kierandrewett/vista.git
-cd vista
+git clone https://github.com/firestarterpro/templar-tv.git
+cd templar-tv
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # or set ANDROID_HOME
 ./gradlew :app:assembleRelease
 ```
 
 The release variant is non-debuggable and noticeably smoother than debug on low-memory hardware. It
 is signed with the debug key so it installs without additional configuration. The APK is produced at
-`app/build/outputs/apk/release/app-release.apk`, and is also built and uploaded as an artifact by
-GitHub Actions on every push.
+`app/build/outputs/apk/release/app-release.apk`. The **Build APK** GitHub Actions workflow is manual only.
 
 ## Installation
 
@@ -86,18 +87,18 @@ Several capabilities depend on permissions a launcher cannot request at runtime.
 over adb:
 
 ```bash
-PKG=dev.drewett.vista
+PKG=com.firestarterpro.templartv
 adb shell pm grant $PKG android.permission.READ_TV_LISTINGS                  # content rows
 adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow                          # notification overlays
 adb shell cmd notification allow_listener $PKG/$PKG.service.VistaNotificationListenerService
 adb shell cmd role add-role-holder android.app.role.HOME $PKG               # set as home screen
 ```
 
-Pressing Home then opens Vista. To restore the previous launcher, reassign the `HOME` role.
+Pressing Home then opens Templar TV. To restore the previous launcher, reassign the `HOME` role.
 
 ## Architecture
 
-A single Gradle module under `dev.drewett.vista`:
+A single Gradle module. The package is `com.firestarterpro.templartv`; some sources still sit in the old `app/src/main/java/dev/drewett/vista/` folder. Layout by package:
 
 - `data/` — repositories over PackageManager/LauncherApps, the TV provider, usage and launch
   history, favourites, settings, and MediaRouter.
@@ -108,7 +109,7 @@ A single Gradle module under `dev.drewett.vista`:
 
 ## Limitations
 
-- The aggregated system "Watch Next" row is privileged; Vista reconstructs it from per-app channels,
+- The aggregated system "Watch Next" row is privileged; Templar TV reconstructs it from per-app channels,
   so coverage depends on which apps publish them.
 - Account avatars are not exposed to third-party applications, so none is shown.
 - Audio-output switching relies on MediaRouter; only routes the system exposes are selectable.
