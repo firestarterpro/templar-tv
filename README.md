@@ -24,7 +24,9 @@ Templar TV is built around three goals:
 
 Targets API 34 and runs on a 1 GB-RAM Google TV stick.
 
-## Features
+## Highlights
+
+For the state of each feature, see [Features and status](#features-and-status).
 
 - Tabbed navigation — Templar TV, My Movies, My Shows, My Music — with a segmented selector and
   integrated search. The last three list the personal Jellyfin library and play it inside the app
@@ -119,3 +121,27 @@ A single Gradle module. The package is `com.firestarterpro.templartv`; some sour
 ## License
 
 [MIT](LICENSE).
+
+## Features and status
+
+Checked against the source on 2026-12-23. Nothing was built or run that day. "Working" means the code is
+complete and wired in; dated build or device evidence is in `docs/handoffs/`. Most features have a switch
+under Settings → Features (`FeatureFlags.kt`).
+
+| Feature | Status | Note |
+|---|---|---|
+| Big-box home with five views, shelves, row manager, favourite shows, move and hide apps | working | merged; reported installed 2026-11-29 |
+| Classic home with TV-provider content rows, recently used, full app grid | working | wired |
+| My Movies, My Shows, My Music from Jellyfin with in-app playback | working | merged; reported installed 2026-11-29 |
+| Jellyfin key entry from a phone or PC | working | wired; on by default |
+| Jellyfin resume and watched sync | working | wired in the player; no device check recorded |
+| Watch history, playback observation, recently played shelves | working | wired; see `docs/handoffs/2026-11-25-b3-recently-played.md` |
+| Unified search, type to search, TMDB catalog search (needs a saved token) | working | wired; no device check recorded |
+| Keyboard shortcuts; shortcuts over other apps (off by default) | working | wired; no device check recorded |
+| Layout backup and merge-only restore | working | wired; no device check recorded |
+| Quick-settings panel, notification overlays | working | wired |
+| Quick menu, Home returns to Templar, Settings-key capture | working | experimental, off by default |
+| Companion API for a paired tablet | working | off by default; see `docs/companion-api.md` |
+| Google Home shortcut | working | wired |
+| Provider modules (Peacock, Prime Video, YouTube, Paramount+) | partial | registered in `ProviderModules.kt`; no measured links yet and nothing calls them |
+| Screen reading (OCR), focused-tile observation, low-confidence review queue | planned | switches exist, no implementation |
