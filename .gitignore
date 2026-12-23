@@ -4,3 +4,6 @@ local.properties
 *.iml
 .idea/
 .kotlin/
+
+# Local build logs
+build*.log
