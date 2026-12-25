@@ -11,9 +11,11 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -50,6 +52,7 @@ class JellyfinPlayerActivity : Activity() {
     private var itemTypes: Array<out String> = emptyArray<String>()
     private var spots = QueueSpots(LongArray(0), LongArray(0))
     private val gate = SaveGate()
+    private var toldCannotSeek = false
 
     private val uiScope = MainScope()
     private var checking: Job? = null
@@ -166,6 +169,14 @@ class JellyfinPlayerActivity : Activity() {
                 }
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && gate.openedAtMs > 0L && !toldCannotSeek && !canSeek(p.currentMediaItemIndex)) {
+                    toldCannotSeek = true
+                    Toast.makeText(
+                        this@JellyfinPlayerActivity,
+                        "This file can't skip ahead, so it starts from the beginning. Your saved spot is kept.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
                 if (playbackState == Player.STATE_ENDED) {
                     val idx = p.currentMediaItemIndex
                     val id = itemIds.getOrNull(idx).orEmpty()
@@ -184,8 +195,8 @@ class JellyfinPlayerActivity : Activity() {
                 val old = oldPosition.mediaItemIndex
                 val next = newPosition.mediaItemIndex
                 if (old != next) {
-                    reportSync(old, oldPosition.positionMs, "stopped")
-                    if (JellyfinSyncRules.isSyncableType(itemTypes.getOrNull(old).orEmpty())) spots.leftAt(old, oldPosition.positionMs)
+                    // Not saved means the older spot still counts, here as on the server.
+                    if (reportSync(old, oldPosition.positionMs, "stopped")) spots.leftAt(old, oldPosition.positionMs)
                     val nextPos = if (syncOn()) spots.resumeMs.getOrNull(next) ?: 0L else 0L
                     gate.open(next, if (nextPos > 0L) nextPos else newPosition.positionMs)
                     if (nextPos > 0L) p.seekTo(next, nextPos)
@@ -217,8 +228,8 @@ class JellyfinPlayerActivity : Activity() {
         if (p != null) {
             val idx = p.currentMediaItemIndex
             val pos = p.currentPosition.coerceAtLeast(0L)
-            resumeAt = Resume(idx, pos)
             reportSync(idx, pos, "stopped")
+            resumeAt = Resume(idx, gate.pickUpAt(pos, canSeek(idx)))
         }
         view.keepScreenOn = false
         view.player = null
@@ -231,14 +242,23 @@ class JellyfinPlayerActivity : Activity() {
         super.onDestroy()
     }
 
-    /** Saves to the server and the local history, unless the video was only opened and left again ([SaveGate]). */
-    private fun reportSync(index: Int, positionMs: Long, state: String) {
+    /** Whether the player can jump inside this queue entry. False until the file has been read. */
+    private fun canSeek(index: Int): Boolean {
+        val timeline = player?.currentTimeline ?: return false
+        return index in 0 until timeline.windowCount && timeline.getWindow(index, Timeline.Window()).isSeekable
+    }
+
+    /**
+     * Saves to the server and the local history, unless the video was only opened and left again
+     * ([SaveGate]). Returns whether it was saved.
+     */
+    private fun reportSync(index: Int, positionMs: Long, state: String): Boolean {
         val id = itemIds.getOrNull(index).orEmpty()
         val type = itemTypes.getOrNull(index).orEmpty()
-        if (id.isEmpty() || !JellyfinSyncRules.isSyncableType(type)) return
+        if (id.isEmpty() || !JellyfinSyncRules.isSyncableType(type)) return false
         val pos = positionMs.coerceAtLeast(0L)
         val runtime = spots.runtimesMs.getOrNull(index) ?: 0L
-        if (!gate.shouldSave(index, pos, runtime)) return
+        if (!gate.shouldSave(index, pos, runtime, canSeek(index))) return false
         val title = titles.getOrNull(index).orEmpty()
         if (syncOn()) {
             val cfg = JellyfinConfig(this)
@@ -269,6 +289,7 @@ class JellyfinPlayerActivity : Activity() {
                 )
             }
         }
+        return true
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

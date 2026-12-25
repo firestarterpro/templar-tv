@@ -1,6 +1,6 @@
 # 2026-12-25 Jellyfin: ask "Resume" or "Start over"
 
-Last updated: 2026-12-25 15:23 CST
+Last updated: 2026-12-25 15:29 CST
 
 Status: built and unit tested together with the Sports tab branch, installed on the Streamer, and **accepted by the
 owner in real use (2026-12-25)**: the question appears from the library and from search, opening and pressing Back
@@ -30,6 +30,10 @@ Found by reading the code; not yet seen on a device.
 - **Open and straight back saves nothing** (`SaveGate`): a position is saved only after it moved 10 seconds from
   where the video opened, or the video was finished. This also covers waking from sleep and the next episode in
   a queue. The local watch history follows the same rule.
+- **Files that can't seek** (added after the first install, **not built or tested yet**): "Resume" plays them from
+  0:00, so the old spot is kept until playback has passed it, also across sleep, and the TV says so. Seen on the
+  Streamer with a recorded game, where the player had no length and could not skip. The cause of that one is fixed
+  separately on the build branch: the player now looks further into a `.ts` file for its first time mark.
 - **Going back to an earlier episode** in the queue uses where it was left, not the older position.
 - **Who is syncing** is shown under the My Movies and My Shows titles, in the question, and in Server settings.
 

@@ -1,5 +1,6 @@
 package com.firestarterpro.templartv.jellyfin
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,6 +56,36 @@ class SaveGateTest {
 
     @Test fun nothingIsSavedBeforeAnythingWasOpened() {
         assertFalse(gate.shouldSave(0, HALF, HOUR))
+    }
+
+    @Test fun resumeInAFileThatCannotSeekKeepsTheOldSpot() {
+        // Asked for the half-way spot, but the file can't jump, so it plays from 0:00.
+        gate.open(0, HALF)
+        assertFalse(gate.shouldSave(0, 0L, HOUR, canSeek = false))
+        assertFalse("watched five minutes from the start", gate.shouldSave(0, 5 * 60_000L, HOUR, canSeek = false))
+        assertTrue("past the old spot", gate.shouldSave(0, HALF + SaveGate.MIN_MOVE_MS, HOUR, canSeek = false))
+    }
+
+    @Test fun startOverInAFileThatCannotSeekIsSavedAsUsual() {
+        gate.open(0, 0L)
+        assertFalse(gate.shouldSave(0, 2_000L, HOUR, canSeek = false))
+        assertTrue(gate.shouldSave(0, 60_000L, HOUR, canSeek = false))
+    }
+
+    @Test fun sleepingInAFileThatCannotSeekStillGuardsTheOldSpot() {
+        gate.open(0, HALF)
+        val fiveMinutes = 5 * 60_000L
+        assertFalse(gate.shouldSave(0, fiveMinutes, HOUR, canSeek = false))
+        // Waking opens the file at this spot again, and it plays from 0:00 again.
+        gate.open(0, gate.pickUpAt(fiveMinutes, canSeek = false))
+        assertFalse(gate.shouldSave(0, fiveMinutes + 60_000L, HOUR, canSeek = false))
+    }
+
+    @Test fun sleepingPicksUpWherePlaybackWas() {
+        gate.open(0, HALF)
+        assertEquals("a normal file", 60_000L, gate.pickUpAt(60_000L, canSeek = true))
+        assertTrue(gate.shouldSave(0, HALF + 60_000L, HOUR, canSeek = false))
+        assertEquals("past the old spot", HALF + 60_000L, gate.pickUpAt(HALF + 60_000L, canSeek = false))
     }
 
     @Test fun aShortClipWatchedToTheEndCounts() {
