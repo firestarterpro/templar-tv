@@ -123,7 +123,7 @@ object PlayerMenu {
         if (s.kind != PlayKind.MUSIC) add(MenuRow("picture", "Picture", s.picture.label, opens = "picture"))
         add(MenuRow("loop", "Repeat", s.loop.label, opens = "loop"))
         if (many) add(MenuRow("shuffle", "Shuffle", onOff(s.shuffle)))
-        if (many) add(MenuRow("autoplay", "Play the next one by itself", onOff(s.autoplayNext)))
+        if (many && s.kind != PlayKind.MUSIC) add(MenuRow("autoplay", "Play the next one by itself", onOff(s.autoplayNext)))
         add(MenuRow("sleep", "Sleep timer", s.sleep, opens = "sleep"))
         add(MenuRow("night", "Night mode: quieter loud parts", onOff(s.night)))
         if (s.hasShow) add(MenuRow("remember", "Remember speed and subtitles for this show", onOff(s.remember)))

@@ -77,6 +77,10 @@ enum class Flag(
     ),
     APP_MOVE_HIDE("app_move_hide", true, "Move and hide apps", "Move and Hide in the app hold-OK menu. Hidden apps come back from Row Manager."),
     JELLYFIN_SYNC("jellyfin_sync", true, "Jellyfin resume and watched sync", "Resume Jellyfin videos where you left off and send progress back to your server."),
+    NEW_PLAYER_CONTROLS(
+        "new_player_controls", true, "New player controls",
+        "Skip and hold settings, gear menu, slow motion and A-B repeat. Off brings back the old player controls.",
+    ),
     LAYOUT_BACKUP("layout_backup", true, "Backup and restore", "Save your layout, shelves, favourites and shortcuts to a file on the TV."),
     TYPE_TO_SEARCH("type_to_search", true, "Type to search", "Typing a letter on a Templar screen opens search."),
     UNIFIED_SEARCH("unified_search", true, "Unified search", "Search apps, shelves, favourites, history and your server together."),
