@@ -28,8 +28,8 @@ Targets API 34 and runs on a 1 GB-RAM Google TV stick.
 
 For the state of each feature, see [Features and status](#features-and-status).
 
-- Tabbed navigation — Templar TV, My Movies, My Shows, My Music — with a segmented selector and
-  integrated search. The last three list the personal Jellyfin library and play it inside the app
+- Tabbed navigation — Templar TV, My Movies, My Shows, My Music, My Sports — with a segmented selector and
+  integrated search. The last four list the personal Jellyfin library and play it inside the app
   (the Jellyfin key is stored only on the TV).
 - An immersive hero that follows focus, showing artwork, synopsis, season/episode, and remaining
   runtime.
@@ -133,6 +133,8 @@ under Settings → Features (`FeatureFlags.kt`).
 | Big-box home with five views, shelves, row manager, favourite shows, move and hide apps | working | merged; reported installed 2026-11-29 |
 | Classic home with TV-provider content rows, recently used, full app grid | working | wired |
 | My Movies, My Shows, My Music from Jellyfin with in-app playback | working | merged; reported installed 2026-11-29 |
+| My Sports: recorded games from a Jellyfin library named Sports, newest first, no pictures so a frame can't show a score | new | written 2026-12-25; no device check yet |
+| Recorded Shows tile in My Shows, from a Jellyfin library named Recorded Shows | new | written 2026-12-25; no device check yet |
 | Jellyfin key entry from a phone or PC | working | wired; on by default |
 | Jellyfin resume and watched sync | working | asks Resume or Start over; not built, tested or checked on a device since that change, see `docs/handoffs/2026-12-25-jellyfin-resume-question.md` |
 | Watch history, playback observation, recently played shelves | working | wired; see `docs/handoffs/2026-11-25-b3-recently-played.md` |

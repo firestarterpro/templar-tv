@@ -67,6 +67,10 @@ enum class Flag(
         "library_tabs", true, "My Movies, My Shows, My Music tabs",
         "Browse and play your Jellyfin library inside Templar TV. Needs Jellyfin on. Off leaves only the Templar TV tab.",
     ),
+    SPORTS_TAB(
+        "sports_tab", true, "My Sports tab",
+        "Recorded games from a Jellyfin library named Sports. Needs the library tabs on.",
+    ),
     JELLYFIN_WEB_SETUP(
         "jellyfin_web_setup", true, "Enter Jellyfin key from phone or PC",
         "While the Jellyfin setup screen is open, a small page on port 8781 (home network only, code shown on the TV) takes the server and key.",
