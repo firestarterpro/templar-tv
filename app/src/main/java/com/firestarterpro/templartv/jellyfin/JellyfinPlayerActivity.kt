@@ -18,6 +18,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.ui.PlayerView
 import com.firestarterpro.templartv.FeatureFlags
 import com.firestarterpro.templartv.Flag
@@ -154,7 +156,8 @@ class JellyfinPlayerActivity : Activity() {
         val http = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(mapOf("Authorization" to JellyfinClient.authHeader(config.apiKey)))
             .setAllowCrossProtocolRedirects(true)
-        val p = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(http)).build()
+        val extractors = DefaultExtractorsFactory().setTsExtractorTimestampSearchBytes(TS_SEARCH_BYTES)
+        val p = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(http, extractors)).build()
         player = p
         view.player = p
         // The screen stays on only while something is actually playing, not while paused.
@@ -284,6 +287,13 @@ class JellyfinPlayerActivity : Activity() {
     }
 
     companion object {
+        /**
+         * How far to look for a time mark in a .ts recording, about 1 MB. Antenna recordings have marks
+         * up to 390 KB apart. With the default 110 KB the player can miss the first one, and then it
+         * knows no length, cannot skip, and "Resume" starts from the beginning.
+         */
+        private const val TS_SEARCH_BYTES = 5_600 * TsExtractor.TS_PACKET_SIZE
+
         private const val EXTRA_URLS = "urls"
         private const val EXTRA_TITLES = "titles"
         private const val EXTRA_ITEM_IDS = "item_ids"
