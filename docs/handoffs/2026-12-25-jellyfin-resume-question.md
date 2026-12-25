@@ -1,9 +1,14 @@
 # 2026-12-25 Jellyfin: ask "Resume" or "Start over"
 
-Last updated: 2026-12-25 12:19 CST
+Last updated: 2026-12-25 14:11 CST
 
-Status: code and unit tests written. **Not compiled, not tested, not installed.** A recording may be running on
-the build PC, so the build waits for the owner's go-ahead.
+Status: built and unit tested together with the Sports tab branch. **Not installed, not checked on a TV.**
+
+- Unit tests: 204 run, 0 failed. 22 are new here (`ResumeQuestionTest`, `SaveGateTest`, `SearchResumeTest`).
+- Release build: succeeded. APK SHA-256 `9cb64fb597e04b1c122d68ee968328c23f96292dc364b6275897afd0e19b26cf`.
+- Lint: fails with 79 errors, all in four files neither branch changed (74 in `ChannelsRepository.kt`, the rest
+  in `SystemRepository.kt`, `MediaSessionObserver.kt` and the manifest). This change adds one warning: the
+  "Checking where you left off" text is written in the code, like the app's other text.
 
 ## The fault
 
@@ -39,9 +44,9 @@ database change.
 
 ## Remaining steps
 
-1. With the owner's OK and no recording running: `:app:testDebugUnitTest :app:lintDebug :app:assembleRelease`
-   with JDK 17, from this branch.
-2. Check that the installed app is not newer than this branch's base before replacing it.
+1. The owner's yes for the install.
+2. Check that the installed app is not newer than this branch's base before replacing it. The version number is
+   always 0.1.0 (1), so compare file hashes and dates instead.
 3. Save the installed APK first, then install over it with `install -r`
    (steps in `2026-11-29-jellyfin-resume-sync.md`, Finishing B).
 4. On the TV: half-watched video from the grid and from search asks; Resume and Start over both work; open and
