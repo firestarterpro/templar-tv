@@ -51,7 +51,7 @@ while [ $SECONDS -lt $deadline ]; do
     end=$((SECONDS+{duration+15}))
     while [ $SECONDS -lt $end ]; do
       sleep 1
-      cat <&3 | dd bs=65536 || exit
+      cat <&3 | dd bs=4096 || exit
       printf '{marker}' || exit
     done
     exit
@@ -112,6 +112,7 @@ def archive(title,seconds,stop,report,source=None,extension=None):
     watchdog.start()
     pending=b''
     sync=0
+    aligned=True
     last_ui=last_note=started
     try:
         with target.open('wb',buffering=0) as out:
@@ -124,12 +125,20 @@ def archive(title,seconds,stop,report,source=None,extension=None):
                 pending=data[-n:] if n else b''
                 payload=data[:-n] if n else data
                 if not payload:continue
-                if 'sync_loss' not in status:
-                    sync_bytes=payload[sync::188]
-                    if sync_bytes.count(71)!=len(sync_bytes):
-                        status['sync_loss']=True
-                        note('Packet alignment lost near byte '+str(out.tell())+'. Playback may briefly glitch.')
-                    sync=(sync-len(payload))%188
+                # Check sync across arbitrary ADB read boundaries. Retain original bytes.
+                sync_bytes=payload[sync::188]
+                if aligned and sync_bytes.count(71)!=len(sync_bytes):
+                    status['sync_loss']=True
+                    status['sync_events']=status.get('sync_events',0)+1
+                    note('Packet alignment lost near byte '+str(out.tell()))
+                    aligned=False
+                if not aligned and len(payload)>=188*6:
+                    for offset in range(188):
+                        if payload[offset:offset+188*6:188]==b'G'*6:
+                            sync=offset
+                            aligned=True
+                            break
+                sync=(sync-len(payload))%188
                 out.write(payload)
                 now=time.monotonic()
                 last[0]=now
@@ -139,6 +148,7 @@ def archive(title,seconds,stop,report,source=None,extension=None):
                 if now-last_note>=30:
                     note(str(out.tell())+' bytes saved')
                     last_note=now
+            if pending:out.write(pending)
     finally:
         done.set()
         if proc.poll() is None:proc.kill()

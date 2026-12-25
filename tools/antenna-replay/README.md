@@ -20,3 +20,5 @@ To copy a finished replay, pass its actual path to the following command.
     python server_save.py "Recordings/<folder>/Replay.ts"
 
 Titles starting with Game followed by a space use Games. Others use Shows. The upload checks the end, may trim two seconds from a temporary copy, and verifies SHA-256 before publication. Review warnings for gaps. Keep recordings, device details and receipts private. The personal Windows UI and sports calendar stay local.
+
+See the [recording and HDMI display plan](../../docs/devices/recording-plan.md) for validation gates.
