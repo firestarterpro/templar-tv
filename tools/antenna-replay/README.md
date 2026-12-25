@@ -45,4 +45,3 @@ For multiple non-overlapping, finished replays, keep them local until assembly. 
     python assemble_game.py --away "Away" --home "Home" "Recordings/<first>" "Recordings/<second>"
 
 The helper checks track order, stream-copies, checks duration and decodes each join. It preserves sources. Inspect Replay.ts in the new folder before sending that single folder with segment_save.py. If joining is unsafe, retain distinct titles ending in part 1, part 2 and so on, and disclose the split. Check the full game separately for missing footage. A checksum alone cannot detect reception gaps.
-
