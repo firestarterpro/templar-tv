@@ -134,7 +134,7 @@ under Settings → Features (`FeatureFlags.kt`).
 | Classic home with TV-provider content rows, recently used, full app grid | working | wired |
 | My Movies, My Shows, My Music from Jellyfin with in-app playback | working | merged; reported installed 2026-11-29 |
 | Jellyfin key entry from a phone or PC | working | wired; on by default |
-| Jellyfin resume and watched sync | working | wired in the player; no device check recorded |
+| Jellyfin resume and watched sync | working | asks Resume or Start over; not built, tested or checked on a device since that change, see `docs/handoffs/2026-12-25-jellyfin-resume-question.md` |
 | Watch history, playback observation, recently played shelves | working | wired; see `docs/handoffs/2026-11-25-b3-recently-played.md` |
 | Unified search, type to search, TMDB catalog search (needs a saved token) | working | wired; no device check recorded |
 | Keyboard shortcuts; shortcuts over other apps (off by default) | working | wired; no device check recorded |

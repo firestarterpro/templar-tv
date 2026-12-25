@@ -176,13 +176,7 @@ fun UnifiedSearchScreen(
                             SearchSourceId.JELLYFIN -> {
                                 if (r.link == LinkKind.PLAY_IN_TEMPLAR) {
                                     val cfg = JellyfinConfig(context)
-                                    val jfItem = com.firestarterpro.templartv.jellyfin.JellyfinItem(
-                                        id = r.ref,
-                                        title = r.title,
-                                        subtitle = "",
-                                        imageUrl = r.artwork,
-                                        type = r.type,
-                                    )
+                                    val jfItem = r.toJellyfinItem()
                                     JellyfinPlayerActivity.play(context, cfg, listOf(jfItem), jfItem)
                                 }
                             }

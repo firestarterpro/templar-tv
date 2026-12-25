@@ -17,4 +17,8 @@ object JellyfinSyncRules {
     /** Where to offer resuming from; 0 means start from the beginning. */
     fun resumeFrom(item: JellyfinItem): Long =
         if (item.played || item.positionMs <= 0L || isWatched(item.positionMs, item.runtimeMs)) 0L else item.positionMs
+
+    /** Says whose watch progress this TV saves. Empty until the server has told us the name. */
+    fun savedAs(userName: String): String =
+        if (userName.isBlank()) "" else "Watch progress is saved as Jellyfin user: $userName"
 }

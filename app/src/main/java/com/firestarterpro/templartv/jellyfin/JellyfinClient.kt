@@ -25,6 +25,11 @@ class JellyfinConfig(context: Context) {
         get() = prefs.getString("user", "").orEmpty()
         set(v) { prefs.edit().putString("user", v).apply() }
 
+    /** Name of that user, so the TV can show whose watch progress it saves. */
+    var userName: String
+        get() = prefs.getString("user_name", "").orEmpty()
+        set(v) { prefs.edit().putString("user_name", v).apply() }
+
     val isConfigured: Boolean get() = serverUrl.isNotEmpty() && apiKey.isNotEmpty()
 
     companion object {
@@ -52,7 +57,7 @@ enum class JellyfinKind(val itemType: String, val collectionType: String) {
     MOVIE("Movie", "movies"), SERIES("Series", "tvshows"), ALBUM("MusicAlbum", "music"),
 }
 
-data class JellyfinUser(val id: String, val isAdmin: Boolean, val disabled: Boolean)
+data class JellyfinUser(val id: String, val isAdmin: Boolean, val disabled: Boolean, val name: String = "")
 data class JellyfinLibrary(val id: String, val name: String, val collectionType: String)
 
 /** Minimal read-only Jellyfin client: lists the libraries, browses into them, and gives stream URLs. */
@@ -83,10 +88,16 @@ object JellyfinClient {
         val arr = JSONArray(get("$base/Users", key))
         val users = (0 until arr.length()).map { arr.getJSONObject(it) }.map {
             val policy = it.optJSONObject("Policy")
-            JellyfinUser(it.getString("Id"), policy?.optBoolean("IsAdministrator", false) == true, policy?.optBoolean("IsDisabled", false) == true)
+            JellyfinUser(
+                it.getString("Id"),
+                policy?.optBoolean("IsAdministrator", false) == true,
+                policy?.optBoolean("IsDisabled", false) == true,
+                it.optString("Name", ""),
+            )
         }
         val user = pickUser(users, config.userId) ?: error("No Jellyfin user found")
         if (user.id != config.userId) config.userId = user.id
+        if (user.name != config.userName) config.userName = user.name
         return user.id
     }
 
@@ -132,6 +143,19 @@ object JellyfinClient {
         }
     }
 
+    /**
+     * What the server has saved right now (position, runtime, watched) for these items, by item id.
+     * An id the server doesn't return is missing from the map.
+     */
+    suspend fun savedStates(config: JellyfinConfig, ids: List<String>): Result<Map<String, JellyfinItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val uid = userId(config)
+            ids.filter { it.isNotEmpty() }.distinct().chunked(IDS_PER_REQUEST)
+                .flatMap { fetch(config, uid, "Ids=${it.joinToString(",")}") }
+                .associateBy { it.id }
+        }
+    }
+
     /** Reads every page (500 at a time), so big libraries are not cut off. */
     private fun fetch(config: JellyfinConfig, uid: String, q: String): List<JellyfinItem> {
         val base = config.serverUrl
@@ -149,6 +173,8 @@ object JellyfinClient {
 
     private const val PAGE = 500
     private const val MAX_ITEMS = 50_000
+    /** Keeps the request address short enough for any server. */
+    private const val IDS_PER_REQUEST = 50
 
     /** Keep reading while the last page was full and the total (when known) isn't reached yet. */
     fun morePages(pageSize: Int, readSoFar: Int, total: Int): Boolean =

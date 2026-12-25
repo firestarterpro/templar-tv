@@ -53,6 +53,7 @@ import com.firestarterpro.templartv.jellyfin.JellyfinConfig
 import com.firestarterpro.templartv.jellyfin.JellyfinItem
 import com.firestarterpro.templartv.jellyfin.JellyfinKind
 import com.firestarterpro.templartv.jellyfin.JellyfinPlayerActivity
+import com.firestarterpro.templartv.jellyfin.JellyfinSyncRules
 
 private sealed interface JfState {
     object Loading : JfState
@@ -81,6 +82,9 @@ fun JellyfinScreen(
     var editing by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
     var stack by remember { mutableStateOf(listOf<Level>()) }
+    // Whose watch progress this TV saves. Music is not synced, so it says nothing there.
+    val syncs = remember { kind != JellyfinKind.ALBUM && FeatureFlags.isEnabled(context, Flag.JELLYFIN_SYNC) }
+    var savedAs by remember { mutableStateOf(JellyfinSyncRules.savedAs(config.userName)) }
 
     // Opening a show or album swaps the whole grid. If the focused tile just vanished, Android
     // moves focus to the first tab ("Templar TV"), and tabs select on focus, so the tab changed.
@@ -112,6 +116,7 @@ fun JellyfinScreen(
             onSuccess = { JfState.Ready(it) },
             onFailure = { JfState.Failed(it.message ?: "Couldn't reach Jellyfin") },
         )
+        savedAs = JellyfinSyncRules.savedAs(config.userName)
         // After moving between levels, put focus on the first tile (never on first open of the tab:
         // that would pull focus off the tabs).
         if (holding) {
@@ -135,6 +140,16 @@ fun JellyfinScreen(
                 .focusProperties { canFocus = holding }
                 .focusable(),
         )
+        if (syncs && savedAs.isNotEmpty()) {
+            Text(
+                savedAs,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 4.dp),
+            )
+        }
         val s = state
         when {
             editing || s is JfState.NeedsSetup -> SetupForm(config, contentFocus, onDone = { editing = false; reload++ }, onCancel = if (s is JfState.NeedsSetup) null else ({ editing = false }))
@@ -236,6 +251,14 @@ private fun SetupForm(config: JellyfinConfig, contentFocus: FocusRequester, onDo
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground,
         )
+        val savedAs = remember { if (FeatureFlags.isEnabled(ctx, Flag.JELLYFIN_SYNC)) JellyfinSyncRules.savedAs(config.userName) else "" }
+        if (savedAs.isNotEmpty()) {
+            Text(
+                "$savedAs. Templar picked this user automatically.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+            )
+        }
         if (ip != null) {
             Text(
                 "Easiest: on your phone or PC, open  http://$ip:${JellyfinSetupServer.PORT}  and enter code  ${server.code}",
