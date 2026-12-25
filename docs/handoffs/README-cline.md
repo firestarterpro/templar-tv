@@ -53,8 +53,8 @@ Facts were checked against `origin/main` and the project's records on 2026-11-29
 | --- | --- | --- | --- | --- |
 | PARA-1 | What exactly fails in Paramount+, and since when? | (answer) | B | |
 | PARA-2 | May Paramount+ data be cleared or the app reinstalled? | Only after other tests fail | B for that step | |
-| RESUME-1 | Which Jellyfin user does the TV sync as? | The owner's own account | B | |
-| RESUME-2 | Partly watched video: ask or auto-resume? | Ask | | |
+| RESUME-1 | Which Jellyfin user does the TV sync as? | The owner's own account | B | The owner's own account (2026-12-25) |
+| RESUME-2 | Partly watched video: ask or auto-resume? | Ask | | Ask (built and accepted 2026-12-25) |
 | RESUME-3 | Server Continue watching row now? | No | | |
 | RESUME-4 | Sync music play state? | No | | |
 | SEARCH-1 | Create and enter the TMDB token | (action) | B | |

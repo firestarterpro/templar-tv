@@ -1,8 +1,10 @@
 # 2026-12-25 Jellyfin: ask "Resume" or "Start over"
 
-Last updated: 2026-12-25 14:11 CST
+Last updated: 2026-12-25 15:23 CST
 
-Status: built and unit tested together with the Sports tab branch. **Not installed, not checked on a TV.**
+Status: built and unit tested together with the Sports tab branch, installed on the Streamer, and **accepted by the
+owner in real use (2026-12-25)**: the question appears from the library and from search, opening and pressing Back
+at once keeps the position, and the user name shown is the owner's. Sleep and wake are not checked yet.
 
 - Unit tests: 204 run, 0 failed. 22 are new here (`ResumeQuestionTest`, `SaveGateTest`, `SearchResumeTest`).
 - Release build: succeeded. APK SHA-256 `9cb64fb597e04b1c122d68ee968328c23f96292dc364b6275897afd0e19b26cf`.
@@ -36,22 +38,13 @@ database change.
 
 ## Open
 
-- **RESUME-1 is still unanswered.** The user is still picked automatically (the saved one, else the first
-  administrator). The TV now shows the name; the owner confirms whether it is the right one.
-- `savedStates` uses `/Users/{id}/Items?Ids=`. The grid already uses that address without `Ids`; the `Ids` filter
-  has not been tried against the real server.
-- The rules are unit tested. The player wiring (dialog focus, Back, sleep) is not; check it on the TV.
+- **RESUME-1 is answered:** the owner's own account, which is the one the TV picked.
+- Not checked: sleep and wake, the next episode in a queue, and a recorded game.
 
 ## Remaining steps
 
-1. The owner's yes for the install.
-2. Check that the installed app is not newer than this branch's base before replacing it. The version number is
-   always 0.1.0 (1), so compare file hashes and dates instead.
-3. Save the installed APK first, then install over it with `install -r`
-   (steps in `2026-11-29-jellyfin-resume-sync.md`, Finishing B).
-4. On the TV: half-watched video from the grid and from search asks; Resume and Start over both work; open and
-   Back at once leaves the position unchanged in the Jellyfin web page; the user name shown is right; Google Home
-   is still reachable.
+1. The owner's yes to push and merge.
+2. Check sleep and wake, the next episode, and a recorded game on the TV.
 
 **Rollback:** reinstall the saved APK over the new one (`install -r`). Never uninstall: that erases the local
 database and the Jellyfin address and key.
