@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.MaterialTheme
@@ -65,6 +66,7 @@ enum class VistaTab(val label: String) {
     MOVIES("My Movies"),
     SHOWS("My Shows"),
     MUSIC("My Music"),
+    SPORTS("My Sports"),
 }
 
 private val BarHeight = 48.dp
@@ -161,6 +163,8 @@ private fun SegmentedTabs(
                 SegmentTab(
                     label = tab.label,
                     selected = i == sel,
+                    // Five tabs need tighter padding to leave room for the clock and buttons.
+                    sidePadding = if (tabs.size > 4) 18.dp else 24.dp,
                     onSelect = { onSelect(tab) },
                     onBounds = { x, w -> bounds[i] = x to w },
                     focusRequester = barFocusRequester.takeIf { i == sel },
@@ -174,6 +178,7 @@ private fun SegmentedTabs(
 private fun SegmentTab(
     label: String,
     selected: Boolean,
+    sidePadding: Dp,
     onSelect: () -> Unit,
     onBounds: (Float, Float) -> Unit,
     focusRequester: FocusRequester? = null,
@@ -201,7 +206,7 @@ private fun SegmentTab(
             ),
         ) {
             Box(
-                modifier = Modifier.fillMaxHeight().padding(horizontal = 24.dp),
+                modifier = Modifier.fillMaxHeight().padding(horizontal = sidePadding),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
