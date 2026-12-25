@@ -1,6 +1,6 @@
-# 2026-12-25 TV as an extra PC screen: installed, not paired yet
+# 2026-12-25 TV as an extra PC screen: working
 
-Last updated: 2026-12-25 4:50 PM Central
+Last updated: 2026-12-25 5:00 PM Central
 
 Follows the plan in [2026-12-25-tv-as-pc-screen.md](2026-12-25-tv-as-pc-screen.md). The owner chose the TV as an extra wireless screen.
 
@@ -9,7 +9,7 @@ Follows the plan in [2026-12-25-tv-as-pc-screen.md](2026-12-25-tv-as-pc-screen.m
 |---|---|---|---|
 | Sunshine (PC) | 2026.914.233613 | LizardByte GitHub release, hash and signature checked | Installed, service runs and starts with Windows |
 | Virtual Display Driver (PC) | 26.12.3.103 | VirtualDrivers GitHub release, hash checked, signed by SignPath Foundation | Installed, screen switched off until the TV connects |
-| Moonlight (Google TV Streamer) | 12.2 | Google Play | Installed, PC added, not paired |
+| Moonlight (Google TV Streamer) | 12.2 | Google Play | Paired, set to 1080p |
 
 winget only had the driver's 25.7.23 build. A black-screen fault reported with Sunshine (driver issue 531) was fixed after that build, so the GitHub release was used.
 
@@ -27,12 +27,20 @@ winget only had the driver's 25.7.23 build. A black-screen fault reported with S
 - Sunshine crashed once while the install script was stopping its service. It has run since.
 - No restore point: System Restore is off on this PC.
 
-## Still open
-1. Windows reported that the driver wants a restart.
-2. Moonlight did not find the PC by itself, so it was added by address. If the PC's address changes, add it again. Reserving both addresses in the router would avoid this.
-3. The owner sets the Sunshine web password (and saves it in Spawning Pool), then pairs with the PIN shown on the TV.
-4. Not tested: picture, delay, sound, and the screens going back after a disconnect.
+## First connection
+- Moonlight asked for 720p by default. The virtual screen starts at 1080p, so Sunshine could not set the mode, undid the change and sent a copy of the main screen. Moonlight is now set to 1080p. Keep it at 1080p, 1440p or 4K.
+- With the TV on, Windows shuffled the USB-adapter screen again. The right four-screen layout (TV on the far right) was set once while connected, and Windows kept it through one disconnect and reconnect.
+- On disconnect the three real screens went back to their normal layout.
 
+## Monitor Dock faults found (dock code not changed)
+1. When the screen layout is changed, the dock's bars can end up minimized. The dock moves its bars but never restores them. Seen after the first connection and again after the layout was set, not on the disconnect and reconnect that followed. What minimizes them is not proven. They were restored by hand.
+2. The TV's bar is plain grey after a reconnect: it shrinks to 2 pixels wide while the TV is gone and its contents do not grow back.
+
+## Still open
+1. Windows reported that the driver wants a restart. Not done yet, and the layout is not checked after one.
+2. Moonlight did not find the PC by itself, so it was added by address. If the PC's address changes, add it again. Reserving both addresses in the router would avoid this.
+3. The two dock faults need a code change in monitor-dock, on the owner's OK.
+4. Delay and sound are for the owner to judge.
 ## Undo
 In an administrator Windows PowerShell:
 
