@@ -36,6 +36,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,7 +66,7 @@ private sealed interface JfState {
 private data class Level(val id: String, val title: String)
 
 /**
- * My Movies, My Shows and My Music: the personal Jellyfin library, browsed and played inside
+ * My Movies, My Shows, My Music and My Sports: the personal Jellyfin library, browsed and played inside
  * Templar TV. Without a server key it shows a setup form (key stays on this device, never in git).
  */
 @Composable
@@ -147,17 +148,22 @@ fun JellyfinScreen(
             s is JfState.Ready -> {
                 if (s.items.isEmpty()) {
                     Column(Modifier.fillMaxSize().padding(48.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text("Nothing here yet.", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
+                        Text(
+                            if (kind == JellyfinKind.SPORTS && stack.isEmpty()) "Nothing here yet. Recorded games show up from a Jellyfin library named Sports."
+                            else "Nothing here yet.",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
                         Button("Server settings", Modifier.focusRequester(contentFocus)) { editing = true }
                     }
                 } else {
                     val firstType = s.items.first().type
                     val ratio = when (firstType) {
-                        "Episode" -> 16f / 9f
+                        "Episode", "Video" -> 16f / 9f
                         "MusicAlbum", "Audio" -> 1f
                         else -> 2f / 3f
                     }
-                    val minCell = if (firstType == "Episode") 260.dp else 168.dp
+                    val minCell = if (firstType == "Episode" || firstType == "Video") 260.dp else 168.dp
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = minCell),
                         contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 12.dp, bottom = 40.dp),
@@ -170,7 +176,8 @@ fun JellyfinScreen(
                                 Modifier.then(if (index == 0) Modifier.focusRequester(contentFocus) else Modifier),
                             ) {
                                 if (item.isFolder) go(stack + Level(item.id, item.title))
-                                else JellyfinPlayerActivity.play(context, config, if (stack.isEmpty()) listOf(item) else s.items, item)
+                                // A recording plays on its own; it never rolls into the next one.
+                                else JellyfinPlayerActivity.play(context, config, if (stack.isEmpty() || item.type == "Video") listOf(item) else s.items, item)
                             }
                         }
                         if (stack.isEmpty()) item(key = "settings") {
@@ -194,7 +201,18 @@ private fun PosterTile(item: JellyfinItem, ratio: Float, modifier: Modifier, onC
         ) {
             val ctx = LocalContext.current
             val key = remember { JellyfinConfig(ctx).apiKey }
-            AsyncImage(
+            if (item.imageUrl.isEmpty()) {
+                // Recordings have no picture on purpose, so the tile itself carries the title.
+                Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        item.title,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+            } else AsyncImage(
                 model = remember(item.imageUrl) {
                     coil.request.ImageRequest.Builder(ctx).data(item.imageUrl)
                         .addHeader("Authorization", JellyfinClient.authHeader(key)).build()

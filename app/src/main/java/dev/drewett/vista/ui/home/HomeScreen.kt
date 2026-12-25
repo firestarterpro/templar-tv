@@ -47,7 +47,7 @@ fun HomeScreen(
     val bigBox = (flags[Flag.BIG_BOX_HOME] ?: Flag.BIG_BOX_HOME.defaultEnabled) && !bigBoxFailed
     fun on(f: Flag) = flags[f] ?: f.defaultEnabled
     val libraryTabs = on(Flag.JELLYFIN) && on(Flag.LIBRARY_TABS)
-    val visibleTabs = if (libraryTabs) VistaTab.entries else listOf(VistaTab.FOR_YOU)
+    val visibleTabs = if (libraryTabs) VistaTab.entries.filter { it != VistaTab.SPORTS || on(Flag.SPORTS_TAB) } else listOf(VistaTab.FOR_YOU)
     val moveHide = bigBox && on(Flag.APP_MOVE_HIDE)
     val openGoogleHome = {
         if (!GoogleHomeHandoff.openGoogleHome(context)) {
@@ -117,6 +117,7 @@ fun HomeScreen(
             VistaTab.MOVIES -> JellyfinScreen("My Movies", JellyfinKind.MOVIE, contentFocus)
             VistaTab.SHOWS -> JellyfinScreen("My Shows", JellyfinKind.SERIES, contentFocus)
             VistaTab.MUSIC -> JellyfinScreen("My Music", JellyfinKind.ALBUM, contentFocus)
+            VistaTab.SPORTS -> JellyfinScreen("My Sports", JellyfinKind.SPORTS, contentFocus)
         }
 
         VistaTopBar(

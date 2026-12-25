@@ -50,6 +50,9 @@ data class JellyfinItem(
 /** [collectionType] is the Jellyfin library type that holds this kind of item. */
 enum class JellyfinKind(val itemType: String, val collectionType: String) {
     MOVIE("Movie", "movies"), SERIES("Series", "tvshows"), ALBUM("MusicAlbum", "music"),
+
+    /** Recorded games, from the home-video library named "Sports". */
+    SPORTS("Video", "homevideos"),
 }
 
 data class JellyfinUser(val id: String, val isAdmin: Boolean, val disabled: Boolean)
@@ -71,7 +74,19 @@ object JellyfinClient {
 
     /** Libraries for a tab. Preview libraries (name contains "preview") are left out so items aren't listed twice. */
     fun pickLibraries(libraries: List<JellyfinLibrary>, kind: JellyfinKind): List<JellyfinLibrary> =
-        libraries.filter { it.collectionType.equals(kind.collectionType, ignoreCase = true) && !it.name.contains("preview", ignoreCase = true) }
+        libraries.filter {
+            it.collectionType.equals(kind.collectionType, ignoreCase = true) &&
+                !it.name.contains("preview", ignoreCase = true) &&
+                // Family videos are the same library type, so Sports goes by its exact name.
+                (kind != JellyfinKind.SPORTS || it.name.trim().equals("Sports", ignoreCase = true))
+        }
+
+    /** The home-video library named "Recorded Shows". It opens as one tile at the end of My Shows. */
+    fun pickRecordedShows(libraries: List<JellyfinLibrary>): List<JellyfinLibrary> =
+        libraries.filter {
+            it.collectionType.equals("homevideos", ignoreCase = true) &&
+                it.name.trim().equals("Recorded Shows", ignoreCase = true)
+        }
 
     /** Drops repeats of the same title (and artist or year), keeping the first. */
     fun dedupe(items: List<JellyfinItem>): List<JellyfinItem> =
@@ -90,29 +105,37 @@ object JellyfinClient {
         return user.id
     }
 
-    /** Top level of a tab: every movie, every series or every album, from the real (non-preview) libraries. */
+    /** Top level of a tab: every movie, series, album or recorded game, from the real (non-preview) libraries. */
     suspend fun list(config: JellyfinConfig, kind: JellyfinKind): Result<List<JellyfinItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val base = config.serverUrl
             val key = config.apiKey
             val uid = userId(config)
             val views = JSONObject(get("$base/Users/$uid/Views", key)).getJSONArray("Items")
-            val libs = pickLibraries(
-                (0 until views.length()).map { views.getJSONObject(it) }.map {
-                    JellyfinLibrary(it.getString("Id"), it.optString("Name", ""), it.optString("CollectionType", ""))
-                },
-                kind,
-            )
+            val all = (0 until views.length()).map { views.getJSONObject(it) }.map {
+                JellyfinLibrary(it.getString("Id"), it.optString("Name", ""), it.optString("CollectionType", ""))
+            }
+            val libs = pickLibraries(all, kind)
             val q = "IncludeItemTypes=${kind.itemType}&Recursive=true&SortBy=SortName"
+            if (kind == JellyfinKind.SPORTS) {
+                // No server-wide fallback here: without a Sports library that would list family videos.
+                val games = libs.flatMap { fetch(config, uid, "$q&ParentId=${it.id}") }
+                return@runCatching RecordingNames.arrange(games).map { it.copy(imageUrl = "") }
+            }
             val items = if (libs.isEmpty()) fetch(config, uid, q)
             else libs.flatMap { fetch(config, uid, "$q&ParentId=${it.id}") }.sortedBy { it.title.lowercase() }
-            dedupe(items)
+            val recorded = if (kind == JellyfinKind.SERIES) pickRecordedShows(all) else emptyList()
+            dedupe(items) + recorded.map {
+                JellyfinItem(id = it.id, title = it.name, subtitle = "", imageUrl = "", type = "CollectionFolder", isFolder = true)
+            }
         }
     }
 
-    /** What is inside a series (seasons), a season (episodes) or an album (tracks). */
+    /** What is inside a series (seasons), a season (episodes), an album (tracks) or a recordings library. */
     suspend fun children(config: JellyfinConfig, parentId: String): Result<List<JellyfinItem>> = withContext(Dispatchers.IO) {
-        runCatching { fetch(config, userId(config), "ParentId=$parentId&SortBy=ParentIndexNumber,IndexNumber,SortName") }
+        runCatching {
+            RecordingNames.arrange(fetch(config, userId(config), "ParentId=$parentId&SortBy=ParentIndexNumber,IndexNumber,SortName"))
+        }
     }
 
     /** Searches movies, series, and albums on the configured Jellyfin server. */

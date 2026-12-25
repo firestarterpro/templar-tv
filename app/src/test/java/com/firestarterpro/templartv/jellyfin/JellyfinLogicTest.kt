@@ -37,6 +37,21 @@ class JellyfinLogicTest {
         assertTrue(JellyfinClient.pickLibraries(libs, JellyfinKind.SERIES).isEmpty())
     }
 
+    @Test fun sportsAndRecordedShowsGoByLibraryName() {
+        val libs = listOf(
+            JellyfinLibrary("1", "Family Videos", "homevideos"),
+            JellyfinLibrary("2", "Sports", "homevideos"),
+            JellyfinLibrary("3", "Recorded Shows", "homevideos"),
+            JellyfinLibrary("4", "Kids Sports", "homevideos"),
+            JellyfinLibrary("5", "Sports Movies", "movies"),
+            JellyfinLibrary("6", "Shows", "tvshows"),
+        )
+        assertEquals(listOf("2"), JellyfinClient.pickLibraries(libs, JellyfinKind.SPORTS).map { it.id })
+        assertEquals(listOf("3"), JellyfinClient.pickRecordedShows(libs).map { it.id })
+        assertEquals(listOf("6"), JellyfinClient.pickLibraries(libs, JellyfinKind.SERIES).map { it.id })
+        assertTrue(JellyfinClient.pickLibraries(libs.take(1), JellyfinKind.SPORTS).isEmpty())
+    }
+
     @Test fun duplicateAlbumsShowOnce() {
         val a = JellyfinItem("1", "Discovery", "Daft Punk", "", "MusicAlbum", true)
         val b = a.copy(id = "2", title = "discovery ")
