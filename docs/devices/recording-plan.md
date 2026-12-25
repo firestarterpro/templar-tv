@@ -16,3 +16,6 @@
 5. For dashboards use a dedicated read-only display session with a large 720p-safe layout. Start with storage, service health and the next game. Hide scores and private data by default. Keep existing private endpoints private. Cast a single browser tab for immediate use.
 6. Validate a separate recordings library and a player entry on the Streamer before offering playback there. Test resume, subtitles, alternative audio, interrupted transfers and low storage.
 
+## Device findings
+
+Live TV settings and the exposed Android settings examined had no adjustable rewind size. The observed tuner created numbered files at about 1 GiB. File creation notifications were inconsistent. Proactive opening of the next numbered file crossed a boundary once. One minute of playback around that transition decoded on both hosts. Seven verified blocks produced a single server copy of about 30 minutes. Other runs stalled sooner. A longer idle threshold did not resolve this. Treat all captures as partial until checked. A two-hour continuous test has not passed.
