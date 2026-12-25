@@ -39,23 +39,47 @@ def check():
     if shutil.disk_usage(ROOT).free<RESERVE:raise RuntimeError('Leave at least 15 GiB free on the PC')
 
 def stream_cmd(marker,duration):
-    # The filename is visible briefly at tune-in. Retain one read-only descriptor.
-    # Heartbeats detect stalled input and make the remote loop exit on disconnect.
+    # The directory can report deletion without creation. Watch the next
+    # filename only near the measured 1 GiB boundary. Keep the old FD draining.
     return f"""cd {DIR} || exit 2
 exec 2>/dev/null
+exec 4>&1
+take_file() {{
+    deadline=$((SECONDS+$2))
+    while [ $SECONDS -lt $deadline ]; do
+        {{ exec 3<&5; return 0; }} 5<"TimeShifting.ts.$1"
+    done
+    return 1
+}}
+drain() {{
+    empty=0
+    patience=70
+    [ "$1" = tail ] && patience=5
+    while [ $SECONDS -lt $end ] && [ $empty -lt $patience ]; do
+        sleep 1
+        stats=$(cat <&3 | dd bs=4096 2>&1 >&4) || return 1
+        set -- "$1" $stats
+        case "$8" in ''|*[!0-9]*) empty=$((empty+1)); continue;; esac
+        if [ "$8" -eq 0 ]; then empty=$((empty+1)); else empty=0; fi
+        count=$((count+$8))
+        printf '{marker}' >&4 || return 1
+        if [ "$1" = first ] && [ $count -ge 1048576000 ]; then return 0; fi
+    done
+    return 1
+}}
+end=$((SECONDS+{duration+15}))
 input keyevent 23 >/dev/null 2>&1 &
 sleep 1
-deadline=$((SECONDS+11))
-while [ $SECONDS -lt $deadline ]; do
-  {{
-    end=$((SECONDS+{duration+15}))
-    while [ $SECONDS -lt $end ]; do
-      sleep 1
-      cat <&3 | dd bs=4096 || exit
-      printf '{marker}' || exit
-    done
-    exit
-  }} 3<TimeShifting.ts.0
+take_file 0 12 || exit
+index=0
+while [ $SECONDS -lt $end ]; do
+    count=0
+    drain first || exit
+    drain tail &
+    old=$!
+    index=$((index+1))
+    take_file "$index" 65 || exit
+    wait "$old"
 done
 """
 
@@ -98,7 +122,7 @@ def archive(title,seconds,stop,report,source=None,extension=None):
             now=time.monotonic()
             if stop.is_set(): msg='Stopped by user'
             elif now-started>=limit():msg='Timer ended'
-            elif now-last[0]>22:msg='Interrupted — no data for 22 seconds'
+            elif now-last[0]>(90 if last[0]!=started else 24):msg='Interrupted — source stalled'
             elif shutil.disk_usage(ROOT).free<RESERVE:msg='Stopped — disk reserve reached'
             else:continue
             reason.append(msg)

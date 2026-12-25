@@ -21,3 +21,17 @@ For a specific channel from Live TV use Guide (172), wait for rows and move with
 From tools/antenna-replay run python menu_log.py observe. For an approved single navigation step use python menu_log.py left --allow-navigation. Other supported actions are home, up, down, right and back. The script checks the device serial, then writes a timestamped PNG and a JSONL record with SHA-256 under the local home directory in Antenna-Replay-Evidence. It cannot approve dialogs or press Select. It does not detect active recordings. Never navigate during one.
 
 Full captures stay private. This session has explicit approval for the reviewed menu crops only. Exclude promotions, watch history, accounts, addresses, device identifiers, personal dashboards and broadcast frames. The first screenshot was retained from the actual preflight. Earlier intermediate screens were overwritten and are described from observation. The Android capture can show black behind overlays even during normal playback. Verify media using the recording itself.
+
+## Live TV settings check
+
+From Home, move right to the gear. On this layout, Down twice and Right twice highlighted Live TV. Verify the outline before pressing Select.
+
+![Live TV selected under settings](menus/02-settings.png)
+
+Wait for the menu. The first item is Channel Scan. Do **not** select it. Scroll down to Sync Sources, the last entry. No buffer size, path or duration setting was visible. The channel counts are redacted here. No settings were changed.
+
+![Live TV options](menus/03-live.png)
+
+Return Home and highlight Inputs. Down selected HDMI 1 on this set. Two Right presses then selected Antenna for the new test. Connector numbering on the server does not identify the input number on the TV.
+
+![Observed HDMI and Antenna order](menus/04-inputs.png)

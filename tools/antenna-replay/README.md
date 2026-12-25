@@ -13,7 +13,7 @@ From this directory, highlight Antenna in Inputs or a different live channel in 
 
     python recorder.py --antenna-highlighted --minutes 20 --title "Game test"
 
-Leave the PC awake and TV tuned. Monitor status.json and open Replay.ts in VLC. A missed startup requires a fresh tune. Normal completion ends the reader and leaves the TV playing. Switching inputs or a new USB segment can interrupt capture. The reader only follows the first segment. Complete games are unverified.
+Leave the PC awake and TV tuned. Monitor status.json and open Replay.ts in VLC. A missed startup requires a fresh tune. Normal completion ends the reader and leaves the TV playing. Switching inputs or a new USB segment can interrupt capture. The reader attempts to open the next numbered file as the current file approaches 1 GiB. Timing is device-specific. Complete games are unverified.
 
 To copy a finished replay, pass its actual path to the following command.
 
@@ -24,3 +24,14 @@ Titles starting with Game followed by a space use Games. Others use Shows. The u
 See the [recording and HDMI display plan](../../docs/devices/recording-plan.md) for validation gates.
 
 [TV menu steps and approved screenshots](../../docs/devices/toshiba-menu-log.md)
+
+
+### Optional block transfer
+
+Once Replay.ts exists, use a second terminal with the same private environment to follow an active recording. Choose the destination explicitly.
+
+    python segment_save.py "Recordings/<folder>" Games
+
+Use Shows for other recordings. The PC reads 256 MiB blocks. The existing SSH host appends them in order to one hidden staging file and checks each block. On completion the server checks the whole replay hash and publishes the file without overwriting an existing recording. The final block may be smaller. Inspect transfer.jsonl and status.json together. An interrupted session can produce a verified partial replay. The hash checks transfer integrity only. Unlike server_save.py this path preserves the exact replay bytes including any damaged tail.
+
+The server must support Python 3, file locking and hard links. No new daemon is required. Do not start multiple transfers for the same title. If interrupted, retry the same command with the original folder. A partial block or differing content requires manual review. Keep local originals.
