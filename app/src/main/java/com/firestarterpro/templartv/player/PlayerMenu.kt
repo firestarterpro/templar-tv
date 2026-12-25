@@ -126,7 +126,7 @@ object PlayerMenu {
         if (many && s.kind != PlayKind.MUSIC) add(MenuRow("autoplay", "Play the next one by itself", onOff(s.autoplayNext)))
         add(MenuRow("sleep", "Sleep timer", s.sleep, opens = "sleep"))
         add(MenuRow("night", "Night mode: quieter loud parts", onOff(s.night)))
-        if (s.hasShow) add(MenuRow("remember", "Remember speed and subtitles for this show", onOff(s.remember)))
+        if (s.hasShow) add(MenuRow("remember", "Remember speed and subtitles for each show", onOff(s.remember)))
         add(MenuRow("stats", "Stats for nerds", onOff(s.stats)))
     }
 

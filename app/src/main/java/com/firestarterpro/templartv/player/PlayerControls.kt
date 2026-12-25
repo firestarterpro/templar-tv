@@ -18,6 +18,7 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -45,6 +46,9 @@ class PlayerControls(
 
         /** Open the same spot again, because [decodedSound] changed. Must not save or ask anything. */
         fun reopen()
+
+        /** Open the video again after an error, without losing the saved spot. */
+        fun retry()
         fun leave()
         fun loadInfo(itemId: String, done: (PlayerInfo, Marker?) -> Unit)
     }
@@ -70,6 +74,7 @@ class PlayerControls(
     private var shuffle = false
     private var stats = false
     private var trackChoices: TrackSelectionParameters? = null
+    private var shuffleOrder: IntArray? = null
 
     private var index = -1
     private var info = PlayerInfo()
@@ -78,6 +83,10 @@ class PlayerControls(
     private var appliedShow = ""
     private var scrub: HoldScrub? = null
     private var scrubSince = 0L
+    /** "Play next" off or the sleep timer paused us at the end of a video. */
+    private var stoppedAtEnd = false
+    /** Decoding this video's sound left it silent, so don't try again: it would go back and forth. */
+    private var decodingFailed = false
 
     private val kind get() = PlayKind.of(queue.types.getOrNull(index).orEmpty())
     private val itemId get() = queue.ids.getOrNull(index).orEmpty()
@@ -92,7 +101,18 @@ class PlayerControls(
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = overlay.setPlaying(isPlaying)
-        override fun onTracksChanged(tracks: Tracks) = checkSound()
+        override fun onTracksChanged(tracks: Tracks) {
+            if (tracks.groups.isEmpty()) return
+            val sound = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+            if (PlayerSound.leftSilent(decodedSound, sound.isNotEmpty(), sound.any { it.isSelected })) {
+                decodingFailed = true
+                switchDecoding(false)
+                return
+            }
+            applyNight()
+            checkSound()
+            overlay.refreshPage()
+        }
         override fun onAudioSessionIdChanged(audioSessionId: Int) { nightMode.apply(audioSessionId, prefs.night) }
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState != Player.STATE_ENDED) return
@@ -100,7 +120,8 @@ class PlayerControls(
             overlay.showControls()
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) return
+            stoppedAtEnd = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+            if (!stoppedAtEnd) return
             sleep.dueAtEnd()
             updateStopAtEnd()
             overlay.showControls(PlayerButton.NEXT)
@@ -129,6 +150,25 @@ class PlayerControls(
         handler.post(tick)
     }
 
+    /** The player now has the whole queue. A play order can only be set from here on. */
+    fun queueLoaded(p: ExoPlayer) {
+        if (!shuffle) return
+        val order = shuffleOrder?.takeIf { it.size == p.mediaItemCount } ?: newShuffleOrder(p)
+        p.setShuffleOrder(DefaultShuffleOrder(order, SystemClock.uptimeMillis()))
+    }
+
+    private fun newShuffleOrder(p: ExoPlayer) =
+        PlayerRules.shuffleOrder(p.mediaItemCount, p.currentMediaItemIndex, java.util.Random()).also { shuffleOrder = it }
+
+    private fun toggleShuffle(p: ExoPlayer) {
+        shuffle = !shuffle
+        if (shuffle) {
+            shuffleOrder = null
+            queueLoaded(p)
+        }
+        p.shuffleModeEnabled = shuffle
+    }
+
     /** The queue moved to [index]: nothing held, marked or known about the old one counts any more. */
     fun itemChanged(index: Int) {
         this.index = index
@@ -137,10 +177,14 @@ class PlayerControls(
         info = PlayerInfo()
         intro = null
         introOffered = false
+        stoppedAtEnd = false
+        decodingFailed = false
         overlay.setTitle(queue.titles.getOrNull(index).orEmpty())
         overlay.setSkipLabels(prefs.skip(kind))
         updateStopAtEnd()
         redraw()
+        // An open chapters or bookmarks page belongs to the video before.
+        overlay.refreshPage()
         val id = itemId
         if (id.isEmpty() || kind == PlayKind.MUSIC) return
         owner.loadInfo(id) { loaded, foundIntro ->
@@ -149,6 +193,7 @@ class PlayerControls(
             intro = foundIntro
             applyShowChoice()
             redraw()
+            overlay.refreshPage()
         }
     }
 
@@ -170,7 +215,7 @@ class PlayerControls(
         overlay.keepAwake()
         val action = when (event.action) {
             KeyEvent.ACTION_DOWN -> keys.down(event.keyCode, event.repeatCount, overlay.layer)
-            KeyEvent.ACTION_UP -> keys.up(event.keyCode, overlay.layer)
+            KeyEvent.ACTION_UP -> keys.up(event.keyCode, overlay.layer, event.isCanceled)
             else -> RemoteAction.PassOn
         }
         if (action == RemoteAction.PassOn) return false
@@ -184,12 +229,13 @@ class PlayerControls(
         val p = player ?: return
         when (action) {
             RemoteAction.TogglePlay -> togglePlay(p, fromRemote = true)
-            RemoteAction.Play -> { p.play(); overlay.peek() }
+            RemoteAction.Play -> { start(p); overlay.peek() }
             RemoteAction.Pause -> { p.pause(); overlay.showControls() }
             RemoteAction.SkipBack -> skip(p, forward = false)
             RemoteAction.SkipForward -> skip(p, forward = true)
             is RemoteAction.HoldStart -> startHold(p, action.forward)
             RemoteAction.HoldEnd -> endHold(p)
+            RemoteAction.HoldCancel -> { scrub = null; overlay.peek() }
             RemoteAction.ShowControls -> overlay.showControls()
             RemoteAction.ShowQueue -> if (queue.ids.size > 1) overlay.openPage(PlayerMenu.QUEUE) else overlay.showControls()
             RemoteAction.HideLayer -> overlay.hideLayer()
@@ -201,10 +247,24 @@ class PlayerControls(
     }
 
     private fun togglePlay(p: ExoPlayer, fromRemote: Boolean) {
-        if (p.playbackState == Player.STATE_ENDED) p.seekTo(p.currentMediaItemIndex, 0L)
-        if (p.playWhenReady && p.playbackState != Player.STATE_ENDED) p.pause() else p.play()
+        if (PlayerRules.playStep(p.playbackState, p.playWhenReady) == PlayStep.PAUSE) p.pause() else start(p)
         if (!fromRemote) return
         if (p.playWhenReady) overlay.peek() else overlay.showControls()
+    }
+
+    private fun start(p: ExoPlayer) {
+        when (PlayerRules.playStep(p.playbackState, p.playWhenReady)) {
+            PlayStep.RETRY -> startAgainIfStopped(p)
+            PlayStep.RESTART -> { p.seekTo(p.currentMediaItemIndex, 0L); p.play() }
+            PlayStep.PLAY, PlayStep.PAUSE -> p.play()
+        }
+    }
+
+    /** After an error nothing plays until the video is opened again. */
+    private fun startAgainIfStopped(p: ExoPlayer) {
+        if (p.playbackState != Player.STATE_IDLE) return
+        owner.retry()
+        p.play()
     }
 
     private fun skip(p: ExoPlayer, forward: Boolean) {
@@ -229,8 +289,15 @@ class PlayerControls(
     private fun endHold(p: ExoPlayer) {
         val held = scrub ?: return
         scrub = null
-        p.seekTo(held.targetAt(SystemClock.uptimeMillis() - scrubSince))
-        overlay.peek()
+        val target = held.targetAt(SystemClock.uptimeMillis() - scrubSince)
+        if (held.reachedEnd(target)) {
+            p.pause()
+            p.seekTo(target)
+            overlay.showControls()
+        } else {
+            p.seekTo(target)
+            overlay.peek()
+        }
     }
 
     private fun dropHold() {
@@ -246,9 +313,18 @@ class PlayerControls(
 
     private fun lastSpot(p: ExoPlayer, from: Long) = (p.duration - HoldScrub.END_MARGIN_MS).coerceAtLeast(from)
 
-    private fun next(p: ExoPlayer) = if (p.hasNextMediaItem()) p.seekToNextMediaItem() else overlay.say("This is the last one")
+    private fun next(p: ExoPlayer) {
+        if (!p.hasNextMediaItem()) return overlay.say("This is the last one")
+        val play = stoppedAtEnd
+        p.seekToNextMediaItem()
+        if (play) p.play()
+        startAgainIfStopped(p)
+    }
 
-    private fun previous(p: ExoPlayer) = if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem() else p.seekTo(0L)
+    private fun previous(p: ExoPlayer) {
+        if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem() else p.seekTo(0L)
+        startAgainIfStopped(p)
+    }
 
     // ---- every moment ----
 
@@ -274,7 +350,8 @@ class PlayerControls(
         if (stats) overlay.setStats(statsText(p))
     }
 
-    private fun inIntro(position: Long) = intro?.let { position >= it.startMs && position < it.endMs - 1_000L } == true
+    private fun inIntro(position: Long) =
+        owner.canSeekNow() && intro?.let { position >= it.startMs && position < it.endMs - 1_000L } == true
 
     /** Once per video the button comes up by itself, already chosen, so OK skips the intro. */
     private fun offerIntro(position: Long) {
@@ -312,15 +389,19 @@ class PlayerControls(
             "slower" -> { changeSpeed(Speeds.step(speed, up = false)); rememberShow(p) }
             "faster_step" -> { changeSpeed(Speeds.step(speed, up = true)); rememberShow(p) }
             "speed" -> { value.toFloatOrNull()?.let(::changeSpeed); rememberShow(p) }
-            "slow" -> value.toFloatOrNull()?.let { prefs.slowSpeed = it }
-            "subtitle" -> { chooseSubtitles(p, value); rememberShow(p) }
+            "slow" -> value.toFloatOrNull()?.let {
+                val to = slow.retuned(speed, prefs.slowSpeed, it)
+                prefs.slowSpeed = it
+                if (to != speed) changeSpeed(to)
+            }
+            "subtitle" -> { chooseSubtitles(p, value); rememberShow(p, pickedSubtitle = value.takeIf { it.isNotEmpty() }) }
             "size" -> { prefs.subtitleSize = SubtitleSize.valueOf(value); styleSubtitles() }
             "colour" -> { prefs.subtitleColour = SubtitleColour.valueOf(value); styleSubtitles() }
             "subtitle_box" -> { prefs.subtitleBox = !prefs.subtitleBox; styleSubtitles() }
             "audio" -> choose(p, C.TRACK_TYPE_AUDIO, value)
             "ab" -> markAb(p)
-            "loop" -> { loop = LoopMode.valueOf(value); p.repeatMode = repeatMode() }
-            "shuffle" -> { shuffle = !shuffle; p.shuffleModeEnabled = shuffle }
+            "loop" -> { loop = LoopMode.valueOf(value); p.repeatMode = repeatMode(); updateStopAtEnd() }
+            "shuffle" -> toggleShuffle(p)
             "autoplay" -> { prefs.autoplayNext = !prefs.autoplayNext; updateStopAtEnd() }
             "sleep" -> setSleep(value)
             "jump" -> askForTime(p)
@@ -335,7 +416,11 @@ class PlayerControls(
             "night" -> toggleNight(p)
             "remember" -> { prefs.remember = !prefs.remember; rememberShow(p) }
             "stats" -> { stats = !stats; if (!stats) overlay.setStats(null) }
-            "play" -> value.toIntOrNull()?.let { overlay.hideAll(); p.seekToDefaultPosition(it); p.play() }
+            "play" -> value.toIntOrNull()?.let {
+                overlay.hideAll()
+                // The row that is playing is only started: seeking would put it back to 0:00.
+                if (it == p.currentMediaItemIndex) start(p) else { p.seekToDefaultPosition(it); p.play(); startAgainIfStopped(p) }
+            }
         }
         redraw()
         overlay.refreshPage()
@@ -391,13 +476,18 @@ class PlayerControls(
             hint = "13005 is 1:30:05"
             setSingleLine()
         }
+        val asked = itemId
         AlertDialog.Builder(activity)
             .setTitle("Jump to a time")
             .setView(field)
             .setPositiveButton("Jump") { _, _ ->
                 val time = TypedTime.parse(field.text.toString())
                 // The TV may have slept while this was open.
-                if (time == null || player !== p) overlay.say("That isn't a time") else goTo(p, time)
+                when {
+                    time == null || player !== p -> overlay.say("That isn't a time")
+                    asked != itemId -> overlay.say("The video changed")
+                    else -> goTo(p, time)
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -440,7 +530,8 @@ class PlayerControls(
 
     /** Albums always play on; the "next one by itself" setting is about videos. */
     private fun updateStopAtEnd() {
-        player?.pauseAtEndOfMediaItems = sleep.stopAtEnd || (!prefs.autoplayNext && kind != PlayKind.MUSIC)
+        player?.pauseAtEndOfMediaItems =
+            PlayerRules.stopsAtEnd(sleep.stopAtEnd, prefs.autoplayNext, loop, kind == PlayKind.MUSIC)
     }
 
     // ---- speed and sound ----
@@ -462,18 +553,41 @@ class PlayerControls(
         checkSound()
     }
 
+    /**
+     * Night mode for a new player: the audio session is set when it is built, so no callback announces it.
+     * Only for sound that is decoded here.
+     */
+    private fun applyNight() {
+        val p = player ?: return
+        if (!prefs.night) return
+        val mime = selectedFormat(C.TRACK_TYPE_AUDIO)?.sampleMimeType ?: return
+        if (PlayerSound.isUntouched(mime) && !decodedSound) return
+        if (nightMode.apply(p.audioSessionId, true)) return
+        prefs.night = false
+        overlay.say("Night mode doesn't work on this device", LONG_MESSAGE_MS)
+    }
+
     /** Opens the player again when Dolby or DTS sound has to be decoded here, or no longer has to be. */
     private fun checkSound() {
-        val mime = selectedFormat(C.TRACK_TYPE_AUDIO)?.sampleMimeType
+        val format = selectedFormat(C.TRACK_TYPE_AUDIO) ?: return
+        val mime = format.sampleMimeType
         if (!PlayerSound.isUntouched(mime)) return
         val needed = PlayerSound.needsDecoding(speed, prefs.night, mime)
         if (needed == decodedSound) return
+        if (needed && (decodingFailed || !PlayerSound.canDecode(format))) {
+            overlay.say("This TV can't slow down or even out this kind of sound", LONG_MESSAGE_MS)
+            return
+        }
         // Opening a file again that can't jump would start it over from 0:00.
         if (!owner.canSeekNow() && (player?.currentPosition ?: 0L) > RESTART_OK_MS) {
             if (needed) overlay.say("The sound of this file can't be slowed down or evened out", LONG_MESSAGE_MS)
             return
         }
-        decodedSound = needed
+        switchDecoding(needed)
+    }
+
+    private fun switchDecoding(decoded: Boolean) {
+        decodedSound = decoded
         // Not from inside a player callback: the player that is calling gets released.
         handler.post { if (player != null) owner.reopen() }
     }
@@ -519,6 +633,8 @@ class PlayerControls(
         val text = view.subtitleView ?: return
         val plain = prefs.subtitleColour == SubtitleColour.WHITE && !prefs.subtitleBox
         text.setApplyEmbeddedStyles(plain)
+        // ASS subtitles bring their own size, which would override the chosen one.
+        text.setApplyEmbeddedFontSizes(prefs.subtitleSize == SubtitleSize.NORMAL)
         text.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * prefs.subtitleSize.scale)
         text.setStyle(
             CaptionStyleCompat(
@@ -530,10 +646,19 @@ class PlayerControls(
 
     // ---- remember for this show ----
 
-    private fun rememberShow(p: ExoPlayer) {
+    /** [pickedSubtitle] is the row just chosen: the player only reports it as selected a moment later. */
+    private fun rememberShow(p: ExoPlayer, pickedSubtitle: String? = null) {
         if (!prefs.remember || info.showId.isEmpty()) return
         val off = C.TRACK_TYPE_TEXT in p.trackSelectionParameters.disabledTrackTypes
-        prefs.saveShow(info.showId, ShowChoice(speed, if (off) null else selectedFormat(C.TRACK_TYPE_TEXT)?.language))
+        val showing = pickedSubtitle?.let { trackAt(p, it) } ?: selectedFormat(C.TRACK_TYPE_TEXT)
+        val language = PlayerRules.rememberedSubtitle(off, showing != null, showing?.language, prefs.show(info.showId)?.subtitles)
+        prefs.saveShow(info.showId, ShowChoice(speed, language))
+    }
+
+    private fun trackAt(p: ExoPlayer, id: String): Format? {
+        val (g, t) = id.split(':').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 } ?: return null
+        val group = p.currentTracks.groups.getOrNull(g) ?: return null
+        return if (t in 0 until group.length) group.getTrackFormat(t) else null
     }
 
     private fun applyShowChoice() {
@@ -544,7 +669,8 @@ class PlayerControls(
         if (choice.speed != speed) changeSpeed(choice.speed)
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, choice.subtitles == null)
-            .setPreferredTextLanguage(choice.subtitles)
+            .setPreferredTextLanguage(choice.subtitles?.takeIf { it != C.LANGUAGE_UNDETERMINED })
+            .setSelectUndeterminedTextLanguage(choice.subtitles == C.LANGUAGE_UNDETERMINED)
             .build()
     }
 

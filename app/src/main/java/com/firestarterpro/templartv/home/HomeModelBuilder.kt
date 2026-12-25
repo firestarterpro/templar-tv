@@ -144,7 +144,8 @@ object HomeModelBuilder {
     // Tile mapping -----------------------------------------------------------------------------
 
     fun ShelfEntry.toTile(): HomeTile {
-        val showProgress = progressKind != ProgressKind.UNKNOWN && progressMs > 0 && runtimeMs > 0
+        // "Video" is a recorded game or home video: a progress bar would give away how long the game is.
+        val showProgress = contentType != "Video" && progressKind != ProgressKind.UNKNOWN && progressMs > 0 && runtimeMs > 0
         return HomeTile(
             key = "shelf:$id",
             kind = TileKind.SHELF,

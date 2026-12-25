@@ -14,6 +14,13 @@ object JellyfinSyncRules {
     fun isWatched(positionMs: Long, runtimeMs: Long): Boolean =
         runtimeMs > 0L && positionMs >= runtimeMs * WATCHED_AT
 
+    /**
+     * Whether "stopped playing" is a moment to save. With the new controls a jump counts as stopped while it
+     * loads, although the viewer is still watching; saving then would mark a video watched after one jump.
+     */
+    fun savesOnStop(newControls: Boolean, playWhenReady: Boolean, buffering: Boolean): Boolean =
+        !(newControls && playWhenReady && buffering)
+
     /** Where to offer resuming from; 0 means start from the beginning. */
     fun resumeFrom(item: JellyfinItem): Long =
         if (item.played || item.positionMs <= 0L || isWatched(item.positionMs, item.runtimeMs)) 0L else item.positionMs

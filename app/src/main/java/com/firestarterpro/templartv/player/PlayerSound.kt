@@ -2,10 +2,13 @@ package com.firestarterpro.templartv.player
 
 import android.content.Context
 import android.media.audiofx.DynamicsProcessing
+import androidx.media3.common.Format
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 
 /**
  * Dolby and DTS sound normally goes to the TV untouched, and then it can't be slowed down or evened
@@ -16,6 +19,15 @@ object PlayerSound {
         mime != null && (mime.startsWith("audio/ac3") || mime.startsWith("audio/eac3") || mime.startsWith("audio/true-hd") || mime.startsWith("audio/vnd.dts"))
 
     fun needsDecoding(speed: Float, night: Boolean, mime: String?): Boolean = (speed != 1f || night) && isUntouched(mime)
+
+    /** Decoding left a video with sound tracks but none it can play: go back to untouched sound. */
+    fun leftSilent(decoded: Boolean, hasSoundTracks: Boolean, soundSelected: Boolean): Boolean = decoded && hasSoundTracks && !soundSelected
+
+    /** Whether this device has a decoder of its own for [format]. Many TVs have none for DTS or TrueHD. */
+    @UnstableApi
+    fun canDecode(format: Format): Boolean = runCatching {
+        MediaCodecUtil.getDecoderInfosSoftMatch(MediaCodecSelector.DEFAULT, format, false, false).isNotEmpty()
+    }.getOrDefault(false)
 
     /** [decoded]: only plain sound leaves the app, so everything is decoded first. */
     @UnstableApi

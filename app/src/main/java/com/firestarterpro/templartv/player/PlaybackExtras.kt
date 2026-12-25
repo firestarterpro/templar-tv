@@ -26,6 +26,9 @@ object Speeds {
 class SlowMotion {
     private var before = 1f
 
+    /** The slow speed was changed: while slow motion is on, the speed changes with it. */
+    fun retuned(current: Float, oldSlow: Float, newSlow: Float): Float = if (current == oldSlow) newSlow else current
+
     fun toggle(current: Float, slow: Float): Float {
         if (current == slow) return before.also { before = 1f }
         before = current

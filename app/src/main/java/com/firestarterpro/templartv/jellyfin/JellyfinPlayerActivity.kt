@@ -184,7 +184,7 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 view.keepScreenOn = isPlaying
-                if (!isPlaying) {
+                if (!isPlaying && JellyfinSyncRules.savesOnStop(controls != null, p.playWhenReady, p.playbackState == Player.STATE_BUFFERING)) {
                     reportSync(p.currentMediaItemIndex, p.currentPosition, "paused")
                 }
             }
@@ -197,15 +197,7 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
                         Toast.LENGTH_LONG,
                     ).show()
                 }
-                if (playbackState == Player.STATE_ENDED) {
-                    val idx = p.currentMediaItemIndex
-                    val id = itemIds.getOrNull(idx).orEmpty()
-                    val type = itemTypes.getOrNull(idx).orEmpty()
-                    if (syncOn() && id.isNotEmpty() && JellyfinSyncRules.isSyncableType(type)) {
-                        val cfg = JellyfinConfig(this@JellyfinPlayerActivity)
-                        syncScope.launch { JellyfinClient.setPlayed(cfg, id, true) }
-                    }
-                }
+                if (playbackState == Player.STATE_ENDED) markFinished(p.currentMediaItemIndex)
             }
             override fun onPositionDiscontinuity(
                 oldPosition: Player.PositionInfo,
@@ -214,6 +206,8 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
             ) {
                 val old = oldPosition.mediaItemIndex
                 val next = newPosition.mediaItemIndex
+                // With "repeat this one" a video ends without ever reaching STATE_ENDED.
+                if (old == next && reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) markFinished(old)
                 if (old != next) {
                     // Not saved means the older spot still counts, here as on the server.
                     if (reportSync(old, oldPosition.positionMs, "stopped")) spots.leftAt(old, oldPosition.positionMs)
@@ -234,6 +228,7 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
             index,
             position,
         )
+        controls?.queueLoaded(p)
         p.playWhenReady = autoplay
         p.prepare()
         if (controls == null) view.requestFocus()
@@ -249,7 +244,8 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
         if (p != null) {
             val idx = p.currentMediaItemIndex
             val pos = p.currentPosition.coerceAtLeast(0L)
-            reportSync(idx, pos, "stopped")
+            // Kept here too, so going back to it in the queue after waking doesn't use an older spot.
+            if (reportSync(idx, pos, "stopped")) spots.leftAt(idx, pos)
             resumeAt = Resume(idx, gate.pickUpAt(pos, canSeek(idx)))
         }
         controls?.detach()
@@ -282,6 +278,13 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
         openPlayer(index, position, playing)
     }
 
+    override fun retry() {
+        val p = player ?: return
+        val index = p.currentMediaItemIndex
+        gate.open(index, gate.pickUpAt(p.currentPosition.coerceAtLeast(0L), canSeek(index)))
+        p.prepare()
+    }
+
     override fun loadInfo(itemId: String, done: (PlayerInfo, Marker?) -> Unit) {
         val config = JellyfinConfig(this)
         uiScope.launch {
@@ -295,6 +298,14 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
     private fun canSeek(index: Int): Boolean {
         val timeline = player?.currentTimeline ?: return false
         return index in 0 until timeline.windowCount && timeline.getWindow(index, Timeline.Window()).isSeekable
+    }
+
+    /** Played to the end: watched, whatever the position says. */
+    private fun markFinished(index: Int) {
+        val id = itemIds.getOrNull(index).orEmpty()
+        if (!syncOn() || id.isEmpty() || !JellyfinSyncRules.isSyncableType(itemTypes.getOrNull(index).orEmpty())) return
+        val cfg = JellyfinConfig(this)
+        syncScope.launch { JellyfinClient.setPlayed(cfg, id, true) }
     }
 
     /**

@@ -13,6 +13,8 @@ sealed interface RemoteAction {
     data object SkipForward : RemoteAction
     data class HoldStart(val forward: Boolean) : RemoteAction
     data object HoldEnd : RemoteAction
+    /** The system took the held button away: stay where we are. */
+    data object HoldCancel : RemoteAction
     data object ShowControls : RemoteAction
     data object ShowQueue : RemoteAction
     data object HideLayer : RemoteAction
@@ -56,8 +58,14 @@ class RemoteKeys {
         return action
     }
 
-    fun up(keyCode: Int, layer: Layer): RemoteAction? {
+    fun up(keyCode: Int, layer: Layer, canceled: Boolean = false): RemoteAction? {
         if (!taken.remove(keyCode)) return RemoteAction.PassOn
+        if (canceled) {
+            if (keyCode != skipKey) return null
+            val wasHolding = holding
+            cancel()
+            return if (wasHolding) RemoteAction.HoldCancel else null
+        }
         if (keyCode == KeyEvent.KEYCODE_BACK) return if (layer == Layer.HIDDEN) RemoteAction.Leave else RemoteAction.HideLayer
         if (keyCode != skipKey) return null
         val wasHolding = holding

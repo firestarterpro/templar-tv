@@ -19,6 +19,9 @@ class HoldScrub(
         return (startMs + moved).coerceAtMost(last)
     }
 
+    /** A hold that got this far must not play on: the next video would start by itself. */
+    fun reachedEnd(targetMs: Long): Boolean = forward && targetMs >= durationMs - END_MARGIN_MS
+
     companion object {
         const val DOUBLE_AFTER_MS = 2_000L
         const val FOUR_TIMES_AFTER_MS = 5_000L
