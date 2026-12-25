@@ -1,6 +1,7 @@
 """Send a growing or finished replay in ordered blocks. No server daemon required."""
 from pathlib import Path
 import hashlib,json,os,re,shlex,subprocess as sp,sys,time
+from sports import game_key
 from recorder import FLAGS,LIB
 BLOCK=256*1024**2
 REMOTE="""
@@ -58,7 +59,7 @@ def transfer(folder,group='Shows'):
     host=os.environ['ANTENNA_SSH']
     root=os.environ['ANTENNA_ARCHIVE']
     if not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._-]*',host) or not root.startswith('/'):raise ValueError('Check archive settings')
-    key=re.sub('[^A-Za-z0-9._-]+','-',folder.name)
+    key=game_key(folder) if group=='Games' else re.sub('[^A-Za-z0-9._-]+','-',folder.name)
     offset=0
     total=hashlib.sha256()
     log=folder/'transfer.jsonl'

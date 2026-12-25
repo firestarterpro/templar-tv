@@ -11,7 +11,7 @@ Use Python 3.11+, ADB, FFmpeg and ffprobe on PATH. Set these environment variabl
 
 From this directory, highlight Antenna in Inputs or a different live channel in Guide. The command sends Select to the highlighted item. Check the selection first. Reopening Antenna resets existing rewind.
 
-    python recorder.py --antenna-highlighted --minutes 20 --title "Game test"
+    python recorder.py --antenna-highlighted --minutes 20 --title "Antenna test"
 
 Leave the PC awake and TV tuned. Monitor status.json and open Replay.ts in VLC. A missed startup requires a fresh tune. Normal completion ends the reader and leaves the TV playing. Switching inputs or a new USB segment can interrupt capture. The reader attempts to open the next numbered file as the current file approaches 1 GiB. Timing is device-specific. Complete games are unverified.
 
@@ -35,3 +35,14 @@ Once Replay.ts exists, use a second terminal with the same private environment t
 Use Shows for other recordings. The PC reads 256 MiB blocks. The existing SSH host appends them in order to one hidden staging file and checks each block. On completion the server checks the whole replay hash and publishes the file without overwriting an existing recording. The final block may be smaller. Inspect transfer.jsonl and status.json together. An interrupted session can produce a verified partial replay. The hash checks transfer integrity only. Unlike server_save.py this path preserves the exact replay bytes including any damaged tail.
 
 The server must support Python 3, file locking and hard links. No new daemon is required. Do not start multiple transfers for the same title. If interrupted, retry the same command with the original folder. A partial block or differing content requires manual review. Keep local originals.
+
+### One file per game
+
+Read the guide in away-at-home order. Use a title like "Game Away at Home" with the actual team names. The recording start time becomes the filename prefix. Only publish the final game in Games. Never include scores, results or technical suffixes. Use Shows for rehearsals.
+
+For multiple non-overlapping, finished replays, keep them local until assembly. Check that the guide and timestamps describe the same event. Do not concatenate a redundant backup or overlapping captures.
+
+    python assemble_game.py --away "Away" --home "Home" "Recordings/<first>" "Recordings/<second>"
+
+The helper checks track order, stream-copies, checks duration and decodes each join. It preserves sources. Inspect Replay.ts in the new folder before sending that single folder with segment_save.py. If joining is unsafe, retain distinct titles ending in part 1, part 2 and so on, and disclose the split. Check the full game separately for missing footage. A checksum alone cannot detect reception gaps.
+

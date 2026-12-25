@@ -1,6 +1,7 @@
 """Archive only finished replays through the existing SSH alias."""
 from pathlib import Path
 import os, tempfile, shutil, hashlib, json, re, shlex, subprocess, sys
+from sports import game_key
 from recorder import LIB, FLAGS
 
 REMOTE=r"""
@@ -74,7 +75,7 @@ def send(p,folder,group,state,cut):
         if size<100000:raise ValueError('No playable replay')
         key=digest.hexdigest()
         receipt=folder/'server-copy.json'
-        name=re.sub('[^A-Za-z0-9._-]+','-',folder.name)+'-'+key[:12]+'.ts'
+        name=(game_key(folder) if group=='Games' else re.sub('[^A-Za-z0-9._-]+','-',folder.name)+'-'+key[:12])+'.ts'
         remote=shlex.join(['python3','-c',REMOTE,name,str(size),key,group,root])
         f.seek(0)
         r=subprocess.run(['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=8','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=3',host,remote],stdin=f,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=14400,creationflags=FLAGS)
