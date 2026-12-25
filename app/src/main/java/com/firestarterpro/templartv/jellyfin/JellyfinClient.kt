@@ -1,6 +1,9 @@
 package com.firestarterpro.templartv.jellyfin
 
 import android.content.Context
+import com.firestarterpro.templartv.player.Marker
+import com.firestarterpro.templartv.player.Markers
+import com.firestarterpro.templartv.player.PlayerInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -177,6 +180,16 @@ object JellyfinClient {
                 .flatMap { fetch(config, uid, "Ids=${it.joinToString(",")}") }
                 .associateBy { it.id }
         }
+    }
+
+    /** Chapters of a video, and which show it belongs to. */
+    suspend fun playerInfo(config: JellyfinConfig, itemId: String): Result<PlayerInfo> = withContext(Dispatchers.IO) {
+        runCatching { Markers.info(JSONObject(get("${config.serverUrl}/Items/$itemId?userId=${userId(config)}", config.apiKey))) }
+    }
+
+    /** Where the intro is, or null when the server doesn't know. */
+    suspend fun intro(config: JellyfinConfig, itemId: String): Result<Marker?> = withContext(Dispatchers.IO) {
+        runCatching { Markers.intro(JSONObject(get("${config.serverUrl}/MediaSegments/$itemId?includeSegmentTypes=Intro", config.apiKey))) }
     }
 
     /** Reads every page (500 at a time), so big libraries are not cut off. */
