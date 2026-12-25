@@ -1,6 +1,6 @@
-# 2026-12-25 TV as an extra PC screen: installed, not paired yet
+# 2026-12-25 TV as an extra PC screen: working
 
-Last updated: 2026-12-25 4:50 PM Central
+Last updated: 2026-12-25 5:10 PM Central
 
 Follows the plan in [2026-12-25-tv-as-pc-screen.md](2026-12-25-tv-as-pc-screen.md). The owner chose the TV as an extra wireless screen.
 
@@ -9,17 +9,17 @@ Follows the plan in [2026-12-25-tv-as-pc-screen.md](2026-12-25-tv-as-pc-screen.m
 |---|---|---|---|
 | Sunshine (PC) | 2026.914.233613 | LizardByte GitHub release, hash and signature checked | Installed, service runs and starts with Windows |
 | Virtual Display Driver (PC) | 26.12.3.103 | VirtualDrivers GitHub release, hash checked, signed by SignPath Foundation | Installed, screen switched off until the TV connects |
-| Moonlight (Google TV Streamer) | 12.2 | Google Play | Installed, not opened |
+| Moonlight (Google TV Streamer) | 12.2 | Google Play | Paired, set to 1080p |
 
 winget only had the driver's 25.7.23 build. A black-screen fault reported with Sunshine (driver issue 531) was fixed after that build, so the GitHub release was used.
 
 ## Settings
 - Sunshine: `output_name` = the virtual screen, `dd_configuration_option = ensure_active`, `dd_config_revert_on_disconnect = enabled`, HDR changes off, UPnP off, gamepads off, web page answers on the PC only.
-- Firewall: the installer's open rule was replaced by two rules, `Sunshine home TCP` and `Sunshine home UDP`: Private profile, local subnet, Wi-Fi only. The web page port is not in them.
+- Firewall: the installer's open rule was replaced by two rules, `Sunshine home TCP` and `Sunshine home UDP`: only from the Streamer's address, on Wi-Fi, on any network type (owner decision: the Wi-Fi stays Public). The web page port is not in them. If the router gives the Streamer a new address, both rules need it: `Set-NetFirewallRule -DisplayName 'Sunshine home TCP' -RemoteAddress <address>`, and the same for UDP.
 - HOME app and other TV settings: unchanged.
 
 ## Checked
-- The three real screens stayed on during the install. Sunshine found the Intel encoder (H.264, HEVC, AV1) and its web page answers on the PC.
+- The three real screens stayed on during the install. Sunshine found the Intel encoder (H.264, HEVC, AV1) and its web page answers on the PC. From the Streamer, Sunshine answers and the web page port is blocked.
 - Monitor Dock kept its screen numbers. It gained one unused entry for a position that existed for a few seconds.
 
 ## Went wrong
@@ -27,12 +27,18 @@ winget only had the driver's 25.7.23 build. A black-screen fault reported with S
 - Sunshine crashed once while the install script was stopping its service. It has run since.
 - No restore point: System Restore is off on this PC.
 
-## Still open
-1. Windows reported that the driver wants a restart.
-2. The home Wi-Fi is marked Public in Windows, so the firewall rules do not let the TV in yet. The owner decides whether to mark it Private.
-3. The owner sets the Sunshine web password (and saves it in Spawning Pool), then pairs with the PIN shown on the TV.
-4. Not tested: picture, delay, sound, and the screens going back after a disconnect.
+## First connection
+- Moonlight asked for 720p by default. The virtual screen starts at 1080p, so Sunshine could not set the mode, undid the change and sent a copy of the main screen. Moonlight is now set to 1080p. Keep it at 1080p, 1440p or 4K.
+- With the TV on, Windows shuffled the USB-adapter screen again. The right four-screen layout (TV on the far right) was set once while connected, and Windows kept it through one disconnect and reconnect.
+- On disconnect the three real screens went back to their normal layout.
 
+## Monitor Dock faults (fixed)
+Bars stayed minimized after the layout was changed, and the TV's bar was grey after a reconnect. Both are fixed in the installed dock and tested with a disconnect and reconnect. Details: monitor-dock `handoffs/2026-12-25-screen-change-fixes.md`.
+
+## Still open
+1. Windows reported that the driver wants a restart. Not done yet, and the layout is not checked after one.
+2. Moonlight did not find the PC by itself, so it was added by address. If the PC's address changes, add it again. Reserving both addresses in the router would avoid this.
+3. Delay and sound are for the owner to judge.
 ## Undo
 In an administrator Windows PowerShell:
 
