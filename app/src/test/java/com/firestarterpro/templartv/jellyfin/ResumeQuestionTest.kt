@@ -15,6 +15,21 @@ class ResumeQuestionTest {
         assertEquals(StartStep.Ask(HOUR / 2), ResumeQuestion.stepFor(movie(positionMs = HOUR / 2)))
     }
 
+    @Test fun aThreeHourRecordingIsAskedAboutLikeAMovie() {
+        // Recordings in a home-video library have the type "Video".
+        val game = JellyfinItem("g1", "Harbor at Lakeside", "", "", "Video", positionMs = 2 * HOUR, runtimeMs = 3 * HOUR)
+        assertTrue(ResumeQuestion.needsCheck(syncOn = true, type = game.type))
+        assertEquals(StartStep.Ask(2 * HOUR), ResumeQuestion.stepFor(game))
+        assertEquals("2:00:00", ResumeQuestion.clock(2 * HOUR))
+    }
+
+    @Test fun theServersPositionWinsOverTheOneTheListLoadedEarlier() {
+        // Watched to half, back to the list (still showing 0), opened again.
+        val list = QueueSpots(longArrayOf(HOUR), longArrayOf(0L))
+        val checked = list.refreshed(listOf("m1"), mapOf("m1" to movie(positionMs = HOUR / 2)))
+        assertEquals(HOUR / 2, checked.resumeMs[0])
+    }
+
     @Test fun nothingSavedStartsWithoutAsking() {
         assertEquals(StartStep.FromBeginning, ResumeQuestion.stepFor(movie(positionMs = 0L)))
     }
