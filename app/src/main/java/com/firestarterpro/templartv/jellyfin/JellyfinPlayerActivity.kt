@@ -300,7 +300,7 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
                 ?.let { tail.sizeSeen(it, SystemClock.elapsedRealtime()) }
             if (player !== p || p.playbackState != Player.STATE_ENDED) return@launch
             if (!tail.isGrowing(SystemClock.elapsedRealtime())) return@launch markFinished(index)
-            Toast.makeText(this@JellyfinPlayerActivity, "Caught up with the recording. More is on the way.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this@JellyfinPlayerActivity, "Caught up with the recording. It plays on in a few minutes.", Toast.LENGTH_LONG).show()
             extendIfNear(p, tail)
         }
     }

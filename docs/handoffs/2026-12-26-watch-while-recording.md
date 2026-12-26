@@ -2,7 +2,7 @@
 
 ## What changed in the app
 - A "Video" (My Sports, Recorded Shows) is followed by size while it plays. When playback nears the end the player knows and the file has grown, the same file is opened again at the same spot.
-- Caught up with live, it waits for about a minute of new video, so there is roughly one short hitch a minute.
+- Caught up with live, it waits for about three minutes of new video, then plays them. The owner prefers a few minutes of buffer to being right at live (2026-12-26): they usually start in the 2nd quarter, skip commercials and catch up by the end of the 4th.
 - While the file is growing it is never marked watched. A video's length as measured by Jellyfin is not trusted for resume.
 - Opening My Sports asks Jellyfin to rescan the Sports library.
 

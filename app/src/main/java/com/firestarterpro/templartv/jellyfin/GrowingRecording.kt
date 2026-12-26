@@ -23,8 +23,8 @@ class GrowingRecording {
 
     /**
      * Whether the player is close enough to the end it knows, and there is enough new to open again.
-     * Opening again is a short hitch, so someone who has caught up waits for about a minute's worth and
-     * gets one hitch a minute instead of one every few seconds.
+     * Opening again is a short hitch, and watching a few minutes behind is preferred to being right at live,
+     * so someone who has caught up waits for a few minutes' worth and then plays them in one go.
      */
     fun shouldExtend(positionMs: Long, durationMs: Long, ended: Boolean, nowMs: Long): Boolean {
         if (durationMs <= 0L) return false
@@ -45,7 +45,7 @@ class GrowingRecording {
         /** Longer than the recorder's longest wait for the TV before it gives up (90 s). */
         const val QUIET_MS = 150_000L
         const val NEAR_END_MS = 20_000L
-        const val WORTH_MS = 60_000L
+        const val WORTH_MS = 180_000L
         const val SETTLED_MS = 30_000L
         const val CHECK_EVERY_MS = 5_000L
 
