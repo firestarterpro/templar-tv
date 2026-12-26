@@ -3,10 +3,10 @@ package com.firestarterpro.templartv.player
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Playback speed from 0.25x to 2x in steps of 0.05, counted in whole steps so it never drifts. */
+/** Playback speed from 0.1x to 2x in steps of 0.05, counted in whole steps so it never drifts. */
 object Speeds {
     private const val PER_1X = 20
-    private const val SLOWEST = 5
+    private const val SLOWEST = 2
     private const val FASTEST = 40
 
     fun step(current: Float, up: Boolean): Float {

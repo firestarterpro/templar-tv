@@ -60,6 +60,8 @@ class PlayerControls(
     private val ab = AbRepeat()
     private val slow = SlowMotion()
     private val sleep = SleepTimer()
+    private val replay = InstantReplay()
+    private val frames = FrameStepper()
     private val nightMode = NightMode()
     private val handler = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
@@ -83,6 +85,14 @@ class PlayerControls(
     private var appliedShow = ""
     private var scrub: HoldScrub? = null
     private var scrubSince = 0L
+    /** Left and Right move one picture instead of the seconds in the settings. Not kept for the next video. */
+    private var frameSteps = false
+    /** A held button is running through single pictures: true forward, false back. */
+    private var jog: Boolean? = null
+    private var jogAskedAt = 0L
+    private var speedBeforeReplay = 1f
+    /** Dolby or DTS sound is switched off, because it can't be slowed down as it is. */
+    private var soundMuted = false
     /** "Play next" off or the sleep timer paused us at the end of a video. */
     private var stoppedAtEnd = false
     /** Decoding this video's sound left it silent, so don't try again: it would go back and forth. */
@@ -95,7 +105,7 @@ class PlayerControls(
         override fun run() {
             val p = player ?: return
             onTick(p)
-            handler.postDelayed(this, if (scrub != null) SCRUB_TICK_MS else TICK_MS)
+            handler.postDelayed(this, if (scrub != null || jog != null) SCRUB_TICK_MS else TICK_MS)
         }
     }
 
@@ -138,6 +148,8 @@ class PlayerControls(
     fun attach(p: ExoPlayer, index: Int) {
         player = p
         p.addListener(listener)
+        frames.reset()
+        p.setVideoFrameMetadataListener { timeUs, _, _, _ -> frames.onFrame(timeUs) }
         p.setPlaybackSpeed(speed)
         trackChoices?.let { p.trackSelectionParameters = it }
         p.shuffleModeEnabled = shuffle
@@ -173,14 +185,17 @@ class PlayerControls(
     fun itemChanged(index: Int) {
         this.index = index
         dropHold()
+        endReplay(quietly = true)
         ab.clear()
+        frames.reset()
+        frameSteps = false
         info = PlayerInfo()
         intro = null
         introOffered = false
         stoppedAtEnd = false
         decodingFailed = false
         overlay.setTitle(queue.titles.getOrNull(index).orEmpty())
-        overlay.setSkipLabels(prefs.skip(kind))
+        overlay.setSkipLabels(prefs.skip(kind), frameSteps)
         updateStopAtEnd()
         redraw()
         // An open chapters or bookmarks page belongs to the video before.
@@ -201,8 +216,11 @@ class PlayerControls(
     fun detach() {
         handler.removeCallbacksAndMessages(null)
         dropHold()
+        endReplay(quietly = true)
         nightMode.release()
         player?.let {
+            // The next player decides for itself whether this sound has to be off.
+            if (soundMuted) muteSound(it, false)
             trackChoices = it.trackSelectionParameters
             it.removeListener(listener)
         }
@@ -230,14 +248,20 @@ class PlayerControls(
         when (action) {
             RemoteAction.TogglePlay -> togglePlay(p, fromRemote = true)
             RemoteAction.Play -> { start(p); overlay.peek() }
-            RemoteAction.Pause -> { p.pause(); overlay.showControls() }
+            RemoteAction.Pause -> { p.pause(); showPaused() }
             RemoteAction.SkipBack -> skip(p, forward = false)
             RemoteAction.SkipForward -> skip(p, forward = true)
             is RemoteAction.HoldStart -> startHold(p, action.forward)
             RemoteAction.HoldEnd -> endHold(p)
-            RemoteAction.HoldCancel -> { scrub = null; overlay.peek() }
+            RemoteAction.HoldCancel -> { scrub = null; jog = null; overlay.peek() }
             RemoteAction.ShowControls -> overlay.showControls()
-            RemoteAction.ShowQueue -> if (queue.ids.size > 1) overlay.openPage(PlayerMenu.QUEUE) else overlay.showControls()
+            is RemoteAction.SkipBy -> jumpBy(p, action.seconds)
+            is RemoteAction.StepFrame -> stepFrame(p, action.forward)
+            RemoteAction.ChangeStep -> if (kind == PlayKind.MUSIC) showQueue() else changeStep()
+            RemoteAction.Replay -> if (kind == PlayKind.MUSIC) showQueue() else startReplay(p)
+            RemoteAction.ToggleSlow -> toggleSlow()
+            is RemoteAction.SetSpeed -> changeSpeed(action.speed)
+            RemoteAction.MarkAb -> markAb(p)
             RemoteAction.HideLayer -> overlay.hideLayer()
             RemoteAction.Leave -> owner.leave()
             RemoteAction.Next -> next(p)
@@ -249,10 +273,22 @@ class PlayerControls(
     private fun togglePlay(p: ExoPlayer, fromRemote: Boolean) {
         if (PlayerRules.playStep(p.playbackState, p.playWhenReady) == PlayStep.PAUSE) p.pause() else start(p)
         if (!fromRemote) return
-        if (p.playWhenReady) overlay.peek() else overlay.showControls()
+        if (p.playWhenReady) overlay.peek() else showPaused()
+    }
+
+    /** A paused video keeps the picture clear and the arrows stepping. Up brings the buttons. */
+    private fun showPaused() {
+        if (kind == PlayKind.MUSIC) return overlay.showControls()
+        overlay.peek()
+        overlay.say("Paused   ◀ ${stepLabel()} ▶")
+    }
+
+    private fun showQueue() {
+        if (queue.ids.size > 1) overlay.openPage(PlayerMenu.QUEUE) else overlay.showControls()
     }
 
     private fun start(p: ExoPlayer) {
+        frames.moved()
         when (PlayerRules.playStep(p.playbackState, p.playWhenReady)) {
             PlayStep.RETRY -> startAgainIfStopped(p)
             PlayStep.RESTART -> { p.seekTo(p.currentMediaItemIndex, 0L); p.play() }
@@ -268,18 +304,113 @@ class PlayerControls(
     }
 
     private fun skip(p: ExoPlayer, forward: Boolean) {
+        if (frameSteps) return stepFrame(p, forward)
         val settings = prefs.skip(kind)
-        val seconds = if (forward) settings.forwardSec else settings.backSec
+        jumpBy(p, if (forward) settings.forwardSec else -settings.backSec)
+    }
+
+    private fun jumpBy(p: ExoPlayer, seconds: Int) {
         if (!canJump(p)) return
         val from = p.currentPosition
-        val target = if (forward) (from + seconds * 1_000L).coerceAtMost(lastSpot(p, from)) else (from - seconds * 1_000L).coerceAtLeast(0L)
+        val target = (from + seconds * 1_000L).coerceIn(0L, lastSpot(p, from))
+        frames.moved()
         p.seekTo(target)
         overlay.peek()
-        overlay.say(if (forward) "+$seconds s" else "−$seconds s")
+        overlay.say(if (seconds > 0) "+$seconds s" else "−${-seconds} s")
+    }
+
+    private fun stepLabel() = if (frameSteps) "1 frame" else ReplayStep(prefs.skip(kind).forwardSec, false).label
+
+    /** The next step size, the same both ways. Seconds are kept for this kind of video. */
+    private fun changeStep() {
+        val next = ReplayStep.after(prefs.skip(kind).forwardSec, frameSteps)
+        if (next.frame) {
+            frameSteps = true
+            overlay.setSkipLabels(prefs.skip(kind), frame = true)
+        } else {
+            changeSkip { it.copy(backSec = next.seconds, forwardSec = next.seconds) }
+        }
+        overlay.peek()
+        overlay.say("◀ ${next.label} ▶")
+        overlay.refreshPage()
+    }
+
+    /** Pauses, and shows the picture before or after the one on screen. */
+    private fun stepFrame(p: ExoPlayer, forward: Boolean) {
+        if (!canJump(p)) return
+        p.pause()
+        val target = frames.step(forward, p.currentPosition, selectedFormat(C.TRACK_TYPE_VIDEO)?.frameRate)
+        if (forward && target > lastSpot(p, 0L)) {
+            frames.moved()
+            jog = null
+            return overlay.say("This is the end")
+        }
+        p.seekTo(target)
+        overlay.peek()
+        overlay.say((if (forward) "+1 frame   " else "−1 frame   ") + preciseClock(target))
+    }
+
+    /** Goes on to the next picture once the last one is on screen, so it runs as fast as this TV can. */
+    private fun jogOn(p: ExoPlayer, forward: Boolean) {
+        val now = SystemClock.uptimeMillis()
+        if (!frames.settled && now - jogAskedAt < JOG_WAIT_MS) return
+        jogAskedAt = now
+        stepFrame(p, forward)
+    }
+
+    // ---- instant replay ----
+
+    private fun startReplay(p: ExoPlayer) {
+        if (!canJump(p)) return
+        if (!replay.active) {
+            speedBeforeReplay = speed
+            ab.clear()
+            // Dolby and DTS sound can't be slowed down without opening the video again, which would
+            // interrupt the replay at both ends. It is muted instead.
+            if (!decodedSound && PlayerSound.isUntouched(selectedFormat(C.TRACK_TYPE_AUDIO)?.sampleMimeType)) muteSound(p, true)
+            speed = prefs.slowSpeed
+            p.setPlaybackSpeed(speed)
+        }
+        frames.moved()
+        p.seekTo(replay.start(p.currentPosition, prefs.replayBackSec * 1_000L))
+        p.play()
+        overlay.hideAll()
+        overlay.peek()
+        overlay.say("Replay   ${Speeds.label(speed)}")
+        redraw()
+    }
+
+    /** Back to the speed and sound from before the replay. */
+    private fun endReplay(quietly: Boolean = false) {
+        if (!replay.active) return
+        replay.end()
+        speed = speedBeforeReplay
+        player?.let {
+            it.setPlaybackSpeed(speed)
+            if (soundMuted && speed > QUIET_SPEED) muteSound(it, false)
+        }
+        if (quietly) return
+        overlay.say(Speeds.label(speed))
+        redraw()
+    }
+
+    private fun muteSound(p: ExoPlayer, mute: Boolean) {
+        soundMuted = mute
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, mute).build()
+    }
+
+    private fun toggleSlow() {
+        if (replay.active) endReplay() else changeSpeed(slow.toggle(speed, prefs.slowSpeed))
     }
 
     private fun startHold(p: ExoPlayer, forward: Boolean) {
         if (!canJump(p)) return keys.cancel()
+        if (frameSteps) {
+            jog = forward
+            handler.removeCallbacks(tick)
+            handler.post(tick)
+            return
+        }
         scrub = HoldScrub(p.currentPosition, p.duration, forward, prefs.skip(kind))
         scrubSince = SystemClock.uptimeMillis()
         handler.removeCallbacks(tick)
@@ -287,8 +418,10 @@ class PlayerControls(
     }
 
     private fun endHold(p: ExoPlayer) {
+        jog = null
         val held = scrub ?: return
         scrub = null
+        frames.moved()
         val target = held.targetAt(SystemClock.uptimeMillis() - scrubSince)
         if (held.reachedEnd(target)) {
             p.pause()
@@ -303,6 +436,7 @@ class PlayerControls(
     private fun dropHold() {
         keys.cancel()
         scrub = null
+        jog = null
     }
 
     private fun canJump(p: ExoPlayer): Boolean {
@@ -330,6 +464,7 @@ class PlayerControls(
 
     private fun onTick(p: ExoPlayer) {
         val length = p.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+        jog?.let { jogOn(p, it) }
         val held = scrub
         if (held != null) {
             val target = held.targetAt(SystemClock.uptimeMillis() - scrubSince)
@@ -340,6 +475,7 @@ class PlayerControls(
         }
         val position = p.currentPosition
         overlay.setTime(position, length, p.bufferedPosition)
+        if (replay.isOver(position)) endReplay()
         ab.jumpBackTo(position)?.let { p.seekTo(it) }
         if (sleep.due(SystemClock.elapsedRealtime())) {
             p.pause()
@@ -375,7 +511,8 @@ class PlayerControls(
             PlayerButton.FORWARD -> skip(p, forward = true)
             PlayerButton.NEXT -> next(p)
             PlayerButton.AB -> markAb(p)
-            PlayerButton.SLOW -> changeSpeed(slow.toggle(speed, prefs.slowSpeed))
+            PlayerButton.REPLAY -> startReplay(p)
+            PlayerButton.SLOW -> toggleSlow()
             PlayerButton.QUEUE -> overlay.openPage(PlayerMenu.QUEUE, from = PlayerButton.QUEUE)
             PlayerButton.SETTINGS -> overlay.openPage(PlayerMenu.MAIN, from = PlayerButton.SETTINGS)
         }
@@ -394,11 +531,12 @@ class PlayerControls(
                 prefs.slowSpeed = it
                 if (to != speed) changeSpeed(to)
             }
+            "replay" -> value.toIntOrNull()?.let { prefs.replayBackSec = it }
             "subtitle" -> { chooseSubtitles(p, value); rememberShow(p, pickedSubtitle = value.takeIf { it.isNotEmpty() }) }
             "size" -> { prefs.subtitleSize = SubtitleSize.valueOf(value); styleSubtitles() }
             "colour" -> { prefs.subtitleColour = SubtitleColour.valueOf(value); styleSubtitles() }
             "subtitle_box" -> { prefs.subtitleBox = !prefs.subtitleBox; styleSubtitles() }
-            "audio" -> choose(p, C.TRACK_TYPE_AUDIO, value)
+            "audio" -> { soundMuted = false; choose(p, C.TRACK_TYPE_AUDIO, value) }
             "ab" -> markAb(p)
             "loop" -> { loop = LoopMode.valueOf(value); p.repeatMode = repeatMode(); updateStopAtEnd() }
             "shuffle" -> toggleShuffle(p)
@@ -430,7 +568,7 @@ class PlayerControls(
         val p = player
         return MenuState(
             kind = kind, skip = prefs.skip(kind), canSeek = owner.canSeekNow(),
-            speed = speed, slowSpeed = prefs.slowSpeed,
+            speed = speed, slowSpeed = prefs.slowSpeed, replayBackSec = prefs.replayBackSec,
             subtitles = p?.let { tracks(it, C.TRACK_TYPE_TEXT) }.orEmpty(),
             subtitleSize = prefs.subtitleSize, subtitleColour = prefs.subtitleColour, subtitleBox = prefs.subtitleBox,
             audio = p?.let { tracks(it, C.TRACK_TYPE_AUDIO) }.orEmpty(),
@@ -496,6 +634,7 @@ class PlayerControls(
 
     private fun changeSkip(change: (SkipSettings) -> SkipSettings) {
         prefs.saveSkip(kind, change(prefs.skip(kind)))
+        frameSteps = false
         overlay.setSkipLabels(prefs.skip(kind))
     }
 
@@ -537,6 +676,8 @@ class PlayerControls(
     // ---- speed and sound ----
 
     private fun changeSpeed(to: Float) {
+        // A speed chosen during a replay stays: the replay just isn't one any more.
+        endReplay(quietly = true)
         speed = to
         player?.setPlaybackSpeed(to)
         overlay.say(Speeds.label(to))
@@ -569,11 +710,20 @@ class PlayerControls(
 
     /** Opens the player again when Dolby or DTS sound has to be decoded here, or no longer has to be. */
     private fun checkSound() {
+        if (soundMuted) {
+            if (speed > QUIET_SPEED && !replay.active) player?.let { muteSound(it, false) }
+            return
+        }
         val format = selectedFormat(C.TRACK_TYPE_AUDIO) ?: return
         val mime = format.sampleMimeType
         if (!PlayerSound.isUntouched(mime)) return
         val needed = PlayerSound.needsDecoding(speed, prefs.night, mime)
         if (needed == decodedSound) return
+        // This slow, sound is only a rumble: not worth opening the video again.
+        if (needed && speed <= QUIET_SPEED) {
+            player?.let { muteSound(it, true) }
+            return
+        }
         if (needed && (decodingFailed || !PlayerSound.canDecode(format))) {
             overlay.say("This TV can't slow down or even out this kind of sound", LONG_MESSAGE_MS)
             return
@@ -689,6 +839,9 @@ class PlayerControls(
     private companion object {
         const val TICK_MS = 250L
         const val SCRUB_TICK_MS = 50L
+        /** At this speed and below, Dolby and DTS sound is off instead of slowed. */
+        const val QUIET_SPEED = 0.25f
+        const val JOG_WAIT_MS = 1_000L
         const val LONG_MESSAGE_MS = 4_000L
         const val RESTART_OK_MS = 10_000L
     }

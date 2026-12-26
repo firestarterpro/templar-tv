@@ -14,7 +14,7 @@ Switch: Settings > Features > "New player controls", on by default. Off brings b
 | Left / Right, tap | Skip by your setting |
 | Left / Right, hold | Move through the video; it plays from there when you let go |
 | Up | Buttons and the gear menu |
-| Down | Queue |
+| Down | Was the queue; since 2026-12-26 the step size, see 2026-12-26-instant-replay.md |
 | Back | Closes the page, then the buttons, then the player |
 
 Skip (back and forward) and hold speed are set in the gear menu, separately for movies and shows, recordings, and music.

@@ -16,6 +16,7 @@ data class MenuState(
     val canSeek: Boolean = true,
     val speed: Float = 1f,
     val slowSpeed: Float = 0.5f,
+    val replayBackSec: Int = InstantReplay.DEFAULT_BACK,
     val subtitles: List<Track> = emptyList(),
     val subtitleSize: SubtitleSize = SubtitleSize.NORMAL,
     val subtitleColour: SubtitleColour = SubtitleColour.WHITE,
@@ -41,7 +42,7 @@ data class MenuState(
 object PlayerMenu {
     const val MAIN = "main"
     const val QUEUE = "queue"
-    private val SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+    private val SPEEDS = listOf(0.1f, 0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
     private val SLEEP_MINUTES = listOf(15, 30, 45, 60, 90, 120)
 
     fun title(page: String, state: MenuState): String = when (page) {
@@ -49,6 +50,7 @@ object PlayerMenu {
         QUEUE -> "Queue"
         "speed" -> "Speed"
         "slow" -> "Slow-motion button"
+        "replay" -> "Instant replay goes back"
         "subtitles" -> "Subtitles"
         "subtitles_size" -> "Subtitle size"
         "subtitles_colour" -> "Subtitle colour"
@@ -79,6 +81,7 @@ object PlayerMenu {
         "speed" -> listOf(MenuRow("slower", "A little slower"), MenuRow("faster_step", "A little faster")) +
             SPEEDS.map { MenuRow("speed=$it", Speeds.label(it), checked = it == state.speed) }
         "slow" -> PlayerPrefs.SLOW_SPEEDS.map { MenuRow("slow=$it", Speeds.label(it), checked = it == state.slowSpeed) }
+        "replay" -> InstantReplay.BACK.map { MenuRow("replay=$it", seconds(it), checked = it == state.replayBackSec) }
         "subtitles" -> listOf(MenuRow("subtitle=", "Off", checked = state.subtitles.none { it.selected })) +
             state.subtitles.map { MenuRow("subtitle=${it.id}", it.label, checked = it.selected) } +
             MenuRow("subtitles_size", "Size", state.subtitleSize.label, opens = "subtitles_size") +
@@ -113,6 +116,7 @@ object PlayerMenu {
         val many = s.queue.size > 1
         add(MenuRow("speed", "Speed", Speeds.label(s.speed), opens = "speed"))
         add(MenuRow("slow", "Slow-motion button", Speeds.label(s.slowSpeed), opens = "slow"))
+        if (s.canSeek && s.kind != PlayKind.MUSIC) add(MenuRow("replay", "Instant replay goes back", seconds(s.replayBackSec), opens = "replay"))
         if (s.subtitles.isNotEmpty()) add(MenuRow("subtitles", "Subtitles", s.subtitles.firstOrNull { it.selected }?.label ?: "Off", opens = "subtitles"))
         if (s.audio.size > 1) add(MenuRow("audio", "Sound track", s.audio.firstOrNull { it.selected }?.label.orEmpty(), opens = "audio"))
         if (s.canSeek) add(MenuRow("ab", "A-B repeat", when (s.ab) { AbState.OFF -> "Off"; AbState.A_SET -> "A set, press for B"; AbState.ON -> "On" }))
@@ -131,6 +135,6 @@ object PlayerMenu {
     }
 
     private fun onOff(on: Boolean) = if (on) "On" else "Off"
-    private fun seconds(s: Int) = "$s seconds"
+    private fun seconds(s: Int) = if (s == 1) "1 second" else "$s seconds"
     private fun perSecond(s: Int) = if (s >= 60) "${s / 60} min per second" else "$s s per second"
 }

@@ -19,6 +19,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -177,7 +178,10 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
             .setDefaultRequestProperties(mapOf("Authorization" to JellyfinClient.authHeader(config.apiKey)))
             .setAllowCrossProtocolRedirects(true)
         val extractors = DefaultExtractorsFactory().setTsExtractorTimestampSearchBytes(TS_SEARCH_BYTES)
-        val p = ExoPlayer.Builder(this, PlayerSound.renderers(this, decoded = controls?.decodedSound == true)).setMediaSourceFactory(DefaultMediaSourceFactory(http, extractors)).build()
+        val p = ExoPlayer.Builder(this, PlayerSound.renderers(this, decoded = controls?.decodedSound == true)).setMediaSourceFactory(DefaultMediaSourceFactory(http, extractors))
+            // Keeps what was just played, so small steps back don't load it again. It counts towards the same memory limit.
+            .setLoadControl(DefaultLoadControl.Builder().setBackBuffer(BACK_BUFFER_MS, true).build())
+            .build()
         player = p
         view.player = p
         // The screen stays on only while something is actually playing, not while paused.
@@ -372,6 +376,8 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
          */
         private const val TS_SEARCH_BYTES = 5_600 * TsExtractor.TS_PACKET_SIZE
 
+        private const val BACK_BUFFER_MS = 5_000
+
         private const val EXTRA_URLS = "urls"
         private const val EXTRA_TITLES = "titles"
         private const val EXTRA_ITEM_IDS = "item_ids"
@@ -407,7 +413,9 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
                 .putExtra(EXTRA_ITEM_RUNTIMES, playable.map { it.runtimeMs }.toLongArray())
                 .putExtra(EXTRA_ITEM_POSITIONS, playable.map { JellyfinSyncRules.resumeFrom(it) }.toLongArray())
                 .putExtra(EXTRA_START, startIndex)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // The player has a task of its own. A video left there with Home would come back instead of
+                // this one, so that task is emptied first; its position was saved when it was left.
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             context.startActivity(intent)
         }
     }

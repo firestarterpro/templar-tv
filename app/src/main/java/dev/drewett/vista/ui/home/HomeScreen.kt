@@ -9,7 +9,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -18,10 +20,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.firestarterpro.templartv.FeatureFlags
 import com.firestarterpro.templartv.Flag
 import com.firestarterpro.templartv.google.GoogleHomeHandoff
 import com.firestarterpro.templartv.home.BigBoxHome
+import com.firestarterpro.templartv.home.JellyfinTile
 import com.firestarterpro.templartv.ui.VistaSignals
 import com.firestarterpro.templartv.ui.components.AppContextMenu
 import com.firestarterpro.templartv.jellyfin.JellyfinKind
@@ -80,6 +85,25 @@ fun HomeScreen(
         }
     }
 
+    val scope = rememberCoroutineScope()
+    // Moving along the bar selects every tab on the way, so only one that stays open counts as used.
+    LaunchedEffect(tab) {
+        delay(3_000)
+        JellyfinTile.saveLastTab(context, tab)
+    }
+    val launchFromHome: (com.firestarterpro.templartv.domain.AppEntry) -> Unit = { app ->
+        val library = JellyfinTile.target(app.packageName, on(Flag.JELLYFIN_TILE_LIBRARY), visibleTabs, JellyfinTile.lastTab(context))
+        if (library == null) viewModel.launch(app) else scope.launch {
+            // Focus goes to the bar before the tile disappears. Left alone it would land on the first tab and select it.
+            runCatching { topBarFocus.requestFocus() }
+            withFrameNanos { }
+            tab = library
+            withFrameNanos { }
+            withFrameNanos { }
+            runCatching { topBarFocus.requestFocus() }
+        }
+    }
+
     val favouriteApps = remember(apps, favouritesSet) { apps.filter { it.packageName in favouritesSet } }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -92,7 +116,7 @@ fun HomeScreen(
                     cards = allContent,
                     continueCards = continueWatching,
                     favouriteApps = favouritesSet,
-                    onLaunchApp = viewModel::launch,
+                    onLaunchApp = launchFromHome,
                     onLaunchCard = viewModel::launchContent,
                     onAppLongPress = { menuApp = it },
                     moveAppRequest = moveAppRequest,
@@ -106,7 +130,7 @@ fun HomeScreen(
             } else if (sections.isEmpty()) Loading() else HomeTab(
                     sections = sections,
                     favourites = favouritesSet,
-                    onLaunch = viewModel::launch,
+                    onLaunch = launchFromHome,
                     onLaunchContent = viewModel::launchContent,
                     onAppLongPress = { menuApp = it },
                     topBarFocus = topBarFocus,

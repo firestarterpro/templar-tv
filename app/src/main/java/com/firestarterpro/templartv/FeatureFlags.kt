@@ -71,6 +71,10 @@ enum class Flag(
         "sports_tab", true, "My Sports tab",
         "Recorded games from a Jellyfin library named Sports. Needs the library tabs on.",
     ),
+    JELLYFIN_TILE_LIBRARY(
+        "jellyfin_tile_library", true, "Jellyfin tile opens your library here",
+        "OK on the Jellyfin tile goes to the library tab you used last, which plays with Templar's own controls. Hold OK on the tile and pick Open for the Jellyfin app. Off always opens the app.",
+    ),
     JELLYFIN_WEB_SETUP(
         "jellyfin_web_setup", true, "Enter Jellyfin key from phone or PC",
         "While the Jellyfin setup screen is open, a small page on port 8781 (home network only, code shown on the TV) takes the server and key.",
