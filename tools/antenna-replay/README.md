@@ -6,7 +6,7 @@ Use Python 3.11+, ADB, FFmpeg and ffprobe on PATH. Set these environment variabl
 
 - ANTENNA_TV is the authorized ADB target including port.
 - ANTENNA_SERIAL is the expected TV serial.
-- ANTENNA_USB is the mounted volume path under /storage.
+- Optional ANTENNA_USB is the mounted volume path under /storage. If unset, the drive holding Live TV rewind files is found automatically.
 - Optional ANTENNA_SSH is an existing trusted SSH alias. ANTENNA_ARCHIVE is an absolute Linux media directory. The server needs Python 3, ffprobe and space for the replay plus 20 GiB.
 
 From this directory, highlight Antenna in Inputs or a different live channel in Guide. The command sends Select to the highlighted item. Check the selection first. Reopening Antenna resets existing rewind.
@@ -21,11 +21,11 @@ Use this one for long recordings. It uses the same settings and output files, an
 
     python capture.py --antenna-highlighted --minutes 20 --title "Antenna test"
 
-- It copies small pieces with a time limit. If a piece hangs, one of two spare readers continues from the last saved byte.
+- It copies small pieces with a time limit. If a piece hangs, a spare reader continues from the last saved byte.
 - The TV removes each file's name 12 to 25 ms after creating it, so waiting for the name sometimes misses it. This recorder creates the next empty file early and holds it open, and the TV then writes into that file.
 - Only one reader is active at a time. Two at once produced blank data.
 - stall.log and tv.log record what the TV was doing. The settings are listed at the top of capture.py.
-- 2026-12-26, real TV: a first version that waited for names stopped at 46 of 80 minutes. The current method recorded 80 of 80 minutes across two file changes with no hang. Hang recovery is only rehearsed with injected hangs. A full game length and a full TV drive are not yet verified.
+- 2026-12-26, real TV: a first version that waited for names stopped at 46 of 80 minutes. The current method recorded 80 of 80 minutes across two file changes with no hang. Hang recovery is only rehearsed with injected hangs. When the TV drive fills (80% of its free space, 102 minutes in one test) the TV loops over the same files. Following that loop is rehearsed with imitation files over almost three loops, byte for byte. It is not yet verified on real TV, and neither is a full game length.
 
 To copy a finished replay, pass its actual path to the following command.
 

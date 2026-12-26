@@ -22,9 +22,19 @@ def cmd(args,timeout=12):
 
 def remote(s):return cmd(ADB+['shell',s])
 
+def find_usb():
+    """Use ANTENNA_USB, or find the one TV volume that Live TV keeps its rewind files on."""
+    global USB,DIR
+    if USB:return USB
+    found=remote('for v in /storage/*-*; do [ -d "$v/Android/data/com.amazon.tv.livetv" ] && echo "$v"; done; true').split()
+    if len(found)!=1:raise RuntimeError(f'Found {len(found)} USB drives with Live TV rewind files, need exactly one')
+    USB=found[0];DIR=USB+'/Android/data/com.amazon.tv.livetv/files/tsBufferDir'
+    return USB
+
 def check():
+    find_usb()
     if not TV or not SERIAL or not re.fullmatch(r'/storage/[A-Za-z0-9-]+',USB):
-        raise ValueError('Configure ANTENNA_TV, ANTENNA_USB and ANTENNA_SERIAL')
+        raise ValueError('Configure ANTENNA_TV and ANTENNA_SERIAL')
     if not shutil.which('adb'): raise RuntimeError('ADB missing from PATH')
     try: serial=remote('getprop ro.serialno')
     except Exception:

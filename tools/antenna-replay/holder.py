@@ -4,7 +4,7 @@ The TV deletes each numbered file's name soon after creating it, so a file can o
 be read by a process that opened it in time (the name lasts about 12 to 25 ms). A Holder is one such process on the TV.
 It talks to the local ADB server directly, so every piece has a length and a timeout.
 """
-import os, re, socket, struct, time
+import os, re, socket, struct, threading, time
 
 ADB_SERVER = ('127.0.0.1', int(os.getenv('ANDROID_ADB_SERVER_PORT', '5037')))
 WORKER = r"""while read op a b; do
@@ -90,3 +90,45 @@ class Holder:
             self.s.close()
         except OSError:
             pass
+
+
+class Head:
+    """Follow the TV's own log for the exact position it is writing at in its looping buffer."""
+    LINE = re.compile(r'new fragment \S*\[time:\d+ start:(\d+) end:(\d+)\]')
+
+    def __init__(self, tv, tag='AM_DEBUG'):
+        self.tv, self.tag = tv, tag
+        self.stopped = False
+        self.reset()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def reset(self):
+        self.end, self.laps, self.seen = None, 0, 0.0
+
+    def _run(self):
+        while not self.stopped:
+            s = None
+            try:
+                s = socket.create_connection(ADB_SERVER, timeout=10)
+                _ask(s, 'host:transport:' + self.tv)
+                _ask(s, f'shell,v2,raw:logcat -v brief -T 1 {self.tag}:I *:S')
+                s.settimeout(15)
+                text = ''
+                while not self.stopped:
+                    kind, n = struct.unpack('<BI', _recv(s, 5))
+                    d = _recv(s, n)
+                    if kind == 3:
+                        break
+                    text += d.decode(errors='replace')
+                    *lines, text = text.split('\n')
+                    for m in filter(None, map(self.LINE.search, lines)):
+                        end = int(m[2])
+                        if self.end is not None and end < self.end - 65536:
+                            self.laps += 1
+                        self.end, self.seen = end, time.monotonic()
+            except (OSError, ConnectionError, ValueError):
+                pass
+            finally:
+                if s:
+                    s.close()
+            time.sleep(1)
