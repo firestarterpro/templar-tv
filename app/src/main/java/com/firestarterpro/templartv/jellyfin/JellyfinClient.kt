@@ -132,6 +132,9 @@ object JellyfinClient {
             val libs = pickLibraries(all, kind)
             val q = "IncludeItemTypes=${kind.itemType}&Recursive=true&SortBy=SortName"
             if (kind == JellyfinKind.SPORTS) {
+                // A game still being recorded may not be listed yet, so the server is asked to look. It does that
+                // in its own time; a failure only means waiting for the server's own check.
+                libs.forEach { runCatching { request("POST", "$base/Items/${it.id}/Refresh?Recursive=true", key, null) } }
                 // No server-wide fallback here: without a Sports library that would list family videos.
                 val games = libs.flatMap { fetch(config, uid, "$q&ParentId=${it.id}") }
                 return@runCatching RecordingNames.arrange(games).map { it.copy(imageUrl = "") }
@@ -180,6 +183,23 @@ object JellyfinClient {
                 .flatMap { fetch(config, uid, "Ids=${it.joinToString(",")}") }
                 .associateBy { it.id }
         }
+    }
+
+    /** How big the file behind a stream is right now, or null when the server doesn't say. */
+    suspend fun streamBytes(config: JellyfinConfig, url: String): Long? = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = URL(url).openConnection() as HttpURLConnection
+            try {
+                c.connectTimeout = 6_000
+                c.readTimeout = 15_000
+                c.setRequestProperty("Authorization", authHeader(config.apiKey))
+                c.setRequestProperty("Range", "bytes=0-0")
+                // Never read the body unless the range was honoured: that would be the whole file.
+                if (c.responseCode == 206) GrowingRecording.totalBytes(c.getHeaderField("Content-Range")) else null
+            } finally {
+                c.disconnect()
+            }
+        }.getOrNull()
     }
 
     /** Chapters of a video, and which show it belongs to. */
