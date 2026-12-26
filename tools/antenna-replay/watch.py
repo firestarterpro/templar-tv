@@ -1,7 +1,7 @@
 """Send phone alerts through ntfy when a recording needs attention.
 
 Read-only towards the recorder: it only reads each recording folder's status.json, so it
-cannot slow or break a capture. Run it on the same computer as the recorder. See ALERTS.md.
+cannot slow or break a capture. File formats are in INTERFACES.md, setup is in ALERTS.md.
 
 Alerts are fixed sentences plus the recording title. Log text and error messages are never
 sent, so nothing from the broadcast (scores, results) can reach the phone.
@@ -10,8 +10,10 @@ import argparse, datetime as dt, json, os, re, subprocess as sp, sys, time, urll
 from pathlib import Path
 
 POLL = 10
-STALL = 60       # seconds with no new data
-SILENT = 150     # status.json not rewritten. A normal finish can take about 2 minutes.
+STALL = 90       # seconds with no new data
+SILENT = 180     # status.json not rewritten
+SWITCH_AFTER = '5m'  # the ntfy server warns if this program stops checking in for this long
+SWITCH_EVERY = 60
 GRACE = 600      # an expected recording must have data this long after its start
 EARLY = 3600     # a recording started this much before the expected time counts
 RECENT = 600     # older finished recordings found at startup are not announced
@@ -29,6 +31,8 @@ ALERTS = {
     'stalled':     ('Recording stalled', 'No new video is arriving.', 'high', 'warning'),
     'gap':         ('Part of the recording was lost', 'It is still running, but there is a gap.', 'default', 'warning'),
     'resumed':     ('Recording again', 'New video is arriving.', 'default', 'white_check_mark'),
+    'paused':      ('Recording paused', 'The TV is not on the antenna.', 'default', 'warning'),
+    'refused':     ('Recording refused', 'The TV was in use, or two recordings overlap.', 'high', 'warning'),
     'tv_lost':     ('TV not answering', 'The recorder cannot reach the Toshiba.', 'high', 'warning'),
     'tv_back':     ('TV is back', 'The Toshiba is answering again.', 'low', 'white_check_mark'),
 }
@@ -67,10 +71,21 @@ def post(url, kind, title):
     urllib.request.urlopen(request, timeout=10).read()
 
 
+def switch(url, on):
+    """Leave a delayed warning on the ntfy server, pushed back while this program is alive."""
+    address = url.rstrip('/') + '/recorder-alive'
+    if on:
+        request = urllib.request.Request(address, b'Check that the recording machine is on.', method='POST', headers={
+            'Title': 'Lost contact with the recorder', 'Priority': 'urgent', 'Tags': 'rotating_light', 'In': SWITCH_AFTER})
+    else:
+        request = urllib.request.Request(address, method='DELETE')
+    urllib.request.urlopen(request, timeout=10).read()
+
+
 class Watcher:
-    def __init__(self, library, state_file, send, expected=None, tv=None, reach=ping):
+    def __init__(self, library, state_file, send, tv=None, reach=ping, arm=None):
         self.library, self.state_file, self.send = Path(library), Path(state_file), send
-        self.expected, self.tv, self.reach = expected, tv, reach
+        self.tv, self.reach, self.arm = tv, reach, arm
         self.state = read_json(self.state_file, {})
         for key, empty in (('runs', {}), ('missed', []), ('outbox', []), ('tv', {})):
             self.state.setdefault(key, empty)
@@ -80,10 +95,11 @@ class Watcher:
 
     def check(self, now):
         runs = self._recordings(now)
-        due = self._expected(runs, now)
+        due = self._planned(runs, now)
         active = any(not r.get('done') for r in self.state['runs'].values())
         if self.tv and (active or due):
             self._tv(now)
+        self._switch(active or due, now)
         self._flush(now)
         self._save()
 
@@ -94,18 +110,18 @@ class Watcher:
             try:
                 age = now - path.stat().st_mtime
                 start = parse_time(status['start'])
-                state, size = status['state'], int(status.get('bytes', 0))
+                state, size = status['state'].split(' | ')[0], int(status.get('bytes', 0))
             except (OSError, KeyError, TypeError, ValueError):
                 continue  # half-written or not a recording; read again next time
             title = status.get('title')
-            found.append((start, size))
+            found.append((start, size, status.get('job')))
             name = path.parent.name
             run = self.state['runs'].get(name)
             if run is None:
                 run = self.state['runs'][name] = {'bytes': 0, 'since': now, 'gaps': 0}
                 if age > RECENT:
                     run['done'] = True
-            running = state.startswith(('Starting', 'Recording'))
+            running = state.startswith(('Starting', 'Recording', 'Waiting', 'Paused'))
             if run.get('done'):
                 # Only a recording reported dead for going silent can come back.
                 if not (run.get('silent') and running and age <= SILENT):
@@ -115,8 +131,10 @@ class Watcher:
             if not running:
                 run['done'] = True
                 if state.startswith(('Timer ended', 'Stopped by user')):
-                    gap = 'gap' in state.lower()
+                    gap = 'gap' in status['state'].lower()
                     self.alert('finished_gap' if gap else 'finished', title, now)
+                elif state.startswith('Refused'):
+                    self.alert('refused', title, now)
                 elif state.startswith('Missed') or not size:
                     self.alert('never', title, now)
                 else:
@@ -125,6 +143,12 @@ class Watcher:
             if age > SILENT:
                 run.update(done=True, silent=True)
                 self.alert('stopped' if size else 'never', title, now)
+                continue
+            if state.startswith(('Waiting', 'Paused')):
+                run['since'] = now
+                if state.startswith('Paused') and not run.get('paused'):
+                    run['paused'] = True
+                    self.alert('paused', title, now)
                 continue
             if size and not run.get('started'):
                 run['started'] = True
@@ -135,30 +159,47 @@ class Watcher:
                 self.alert('gap', title, now)
             if size > run['bytes']:
                 run.update(bytes=size, since=now)
-                if run.pop('stalled', False):
+                if run.pop('stalled', False) | run.pop('paused', False):
                     self.alert('resumed', title, now)
             elif size and not run.get('stalled') and now - run['since'] >= STALL:
                 run['stalled'] = True
                 self.alert('stalled', title, now)
         return found
 
-    def _expected(self, runs, now):
-        """Alert for planned recordings with no data. Returns True if one is near."""
+    def _planned(self, runs, now):
+        """Alert for jobs with no data. Returns True if one is near or on."""
         near = False
-        for item in (read_json(self.expected, []) if self.expected else []):
+        for path in sorted(self.library.glob('jobs/*.json')):
+            if path.name.endswith('.control.json'):
+                continue
+            job = read_json(path, {})
+            control = read_json(path.with_name(path.stem + '.control.json'), {})
             try:
-                start = parse_time(item['start'])
-                end = start + float(item['minutes']) * 60
+                start = parse_time(job['start'])
+                end = parse_time(control.get('end') or job['end'])
             except (KeyError, TypeError, ValueError):
                 continue
+            if control.get('stop'):
+                continue
             near = near or start - 900 <= now <= end
-            key = f"{item['start']} {item.get('title')}"
+            key = f"{path.stem} {job['start']}"
             if key in self.state['missed'] or not start + GRACE <= now < end:
                 continue
-            if not any(size and start - EARLY <= began <= now for began, size in runs):
+            if not any(wanted == path.stem or size and start - EARLY <= began <= now for began, size, wanted in runs):
                 self.state['missed'].append(key)
-                self.alert('never', item.get('title'), now)
+                self.alert('never', job.get('title'), now)
         return near
+
+    def _switch(self, on, now):
+        if not self.arm or not (on or self.state.get('armed')):
+            return
+        if on and self.state.get('armed') and now - self.state['armed'] < SWITCH_EVERY:
+            return
+        try:
+            self.arm(on)
+            self.state['armed'] = now if on else None
+        except OSError as e:
+            print('Lost-contact warning not updated:', type(e).__name__, file=sys.stderr, flush=True)
 
     def _tv(self, now):
         tv = self.state['tv']
@@ -194,7 +235,6 @@ class Watcher:
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--library', default=os.getenv('ANTENNA_LIBRARY'), help="the recorder's output folder")
-    p.add_argument('--expected', help='JSON list of planned recordings')
     p.add_argument('--tv', default=os.getenv('ANTENNA_TV', '').rsplit(':', 1)[0], help='TV host to ping')
     p.add_argument('--state', help='where to remember what was already sent')
     p.add_argument('--test', action='store_true', help='send one test alert and exit')
@@ -208,7 +248,8 @@ def main():
     if not a.library or not Path(a.library).is_dir():
         p.error('--library must be an existing folder')
     watcher = Watcher(a.library, a.state or Path(a.library) / '.alerts.json',
-                      lambda kind, title: post(url, kind, title), a.expected, a.tv or None)
+                      lambda kind, title: post(url, kind, title), a.tv or None,
+                      arm=lambda on: switch(os.getenv('NTFY_SWITCH_URL') or url, on))
     while True:
         try:
             watcher.check(time.time())

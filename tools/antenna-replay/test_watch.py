@@ -46,10 +46,10 @@ class WatchTest(unittest.TestCase):
 
     def test_stall_and_recovery(self):
         self.step(NOW, size=5)
-        self.assertEqual(self.step(NOW + 50, size=5), [])
-        self.assertEqual(self.step(NOW + 70, size=5), ['stalled'])
         self.assertEqual(self.step(NOW + 80, size=5), [])
-        self.assertEqual(self.step(NOW + 90, size=6, gaps=1), ['gap', 'resumed'])
+        self.assertEqual(self.step(NOW + 95, size=5), ['stalled'])
+        self.assertEqual(self.step(NOW + 100, size=5), [])
+        self.assertEqual(self.step(NOW + 110, size=6, gaps=1), ['gap', 'resumed'])
 
     def test_bad_endings(self):
         for n, (state, size, kind) in enumerate([
@@ -69,21 +69,41 @@ class WatchTest(unittest.TestCase):
         self.status(NOW - 9000, name='b')
         self.assertEqual(self.step(NOW), [])
 
-    def test_planned_recording_that_never_starts(self):
-        plan = self.root / 'plan.json'
-        start = dt.datetime.fromtimestamp(NOW).astimezone().isoformat()
-        plan.write_text(json.dumps([dict(title='Game A at B', start=start, minutes=180)]))
-        self.watcher = self.make(expected=plan)
+    def job(self, name='j', minutes=180, **control):
+        (self.root / 'jobs').mkdir(exist_ok=True)
+        when = lambda t: dt.datetime.fromtimestamp(t).astimezone().isoformat()
+        (self.root / 'jobs' / f'{name}.json').write_text(json.dumps(
+            dict(title='Game A at B', start=when(NOW), end=when(NOW + 60 * minutes))))
+        if control:
+            (self.root / 'jobs' / f'{name}.control.json').write_text(json.dumps(control))
+
+    def test_planned_job_that_never_starts(self):
+        self.job()
+        self.job('cancelled', stop=True)
         self.assertEqual(self.step(NOW + 300), [])
         self.assertEqual(self.step(NOW + 700), ['never'])
         self.assertEqual(self.step(NOW + 710), [])
 
-    def test_planned_recording_that_started_early(self):
-        plan = self.root / 'plan.json'
-        start = dt.datetime.fromtimestamp(NOW).astimezone().isoformat()
-        plan.write_text(json.dumps([dict(title='x', start=start, minutes=180)]))
-        self.watcher = self.make(expected=plan)
+    def test_planned_job_that_started_early(self):
+        self.job()
         self.assertEqual(self.step(NOW + 700, start=NOW - 900, size=5), ['started'])
+
+    def test_paused_and_refused(self):
+        self.step(NOW, size=5)
+        self.assertEqual(self.step(NOW + 10, state='Paused, not antenna', size=5), ['paused'])
+        self.assertEqual(self.step(NOW + 300, state='Paused, not antenna', size=5), [])
+        self.assertEqual(self.step(NOW + 310, size=6), ['resumed'])
+        self.assertEqual(self.step(NOW + 320, name='r', state='Refused', size=0), ['refused'])
+
+    def test_lost_contact_warning_is_kept_alive_then_cancelled(self):
+        calls = []
+        self.watcher = self.make(arm=calls.append)
+        self.step(NOW, size=5)
+        self.step(NOW + 10, size=6)
+        self.step(NOW + 70, size=7)
+        self.step(NOW + 80, state='Timer ended', size=7)
+        self.step(NOW + 90)
+        self.assertEqual(calls, [True, True, False])
 
     def test_tv_unreachable_then_back(self):
         self.watcher = self.make(tv='tv')

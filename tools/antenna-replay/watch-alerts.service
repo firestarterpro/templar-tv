@@ -5,7 +5,7 @@ After=network-online.target
 [Service]
 EnvironmentFile=%h/.config/templar-tv/alerts.env
 # Point the path at the folder that holds watch.py.
-ExecStart=/usr/bin/python3 %h/antenna-replay/watch.py --expected ${EXPECTED}
+ExecStart=/usr/bin/python3 %h/antenna-replay/watch.py
 Restart=always
 RestartSec=10
 
