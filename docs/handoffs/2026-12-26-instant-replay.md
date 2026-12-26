@@ -1,6 +1,6 @@
 # 2026-12-26 Instant replay and small steps
 
-Last updated: 2026-12-26 02:30 CST
+Last updated: 2026-12-26 04:35 CST
 
 Approved by the owner 2026-12-26 01:32 CST, together with the tablet layout. Saving clips and zoom were dropped by the owner.
 
@@ -63,3 +63,10 @@ mediacollege.com/video/production/vt/slow-motion-replay.html
 - Found, seen once, not fixed: after closing Settings with Back, the home screen can lose its highlight until Home is pressed.
 
 Rollback: turn off Settings > Features > "New player controls", or install the saved APK from before.
+
+## The Jellyfin tile opens the library tabs (2026-12-26 04:35 CST)
+
+The owner couldn't find the new controls: the Jellyfin tile on Templar's home opened the Jellyfin app, which has its own
+player. The tile now goes to the library tab used last (My Movies the first time). Switch: Settings > Features >
+"Jellyfin tile opens your library here". The app stays reachable with hold OK > Open, from search and from the quick menu.
+Continue-watching cards that the Jellyfin app itself publishes still open the app. Not yet tried on the TV.
