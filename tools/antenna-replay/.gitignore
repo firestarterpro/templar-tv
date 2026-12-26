@@ -1,0 +1,6 @@
+Recordings/
+__pycache__/
+*.ts
+*.mp4
+*.log
+.env*

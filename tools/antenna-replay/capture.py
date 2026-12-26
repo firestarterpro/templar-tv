@@ -1,0 +1,356 @@
+"""Record the TV's timeshift files in small retried pieces. Runs on Windows and Linux.
+
+Settings (environment): ANTENNA_TV, ANTENNA_SERIAL, ANTENNA_USB as in recorder.py, and
+ANTENNA_LIBRARY (output folder), ANTENNA_HOLDERS (3), ANTENNA_READ_TIMEOUT (12 s),
+ANTENNA_IDLE_LIMIT (90 s without new data), ANTENNA_ROLL_MIB (512, when to prepare the next file),
+ANTENNA_SETTLE (10 s the first file must survive before the key is sent).
+
+The TV removes each file's name 12 to 25 ms after creating it, too short to catch reliably.
+So the empty file is created here first and held open; the TV then writes into that same file.
+"""
+import argparse, datetime as dt, json, os, re, shutil, subprocess as sp, sys, threading, time
+from pathlib import Path
+import recorder
+from recorder import FLAGS, RESERVE, cmd, remote
+from replay import remux
+from holder import Holder, Stalled
+
+LIBRARY = Path(os.getenv('ANTENNA_LIBRARY') or recorder.LIB)
+HOLDERS = int(os.getenv('ANTENNA_HOLDERS', '3'))
+READ_TIMEOUT = float(os.getenv('ANTENNA_READ_TIMEOUT', '12'))
+IDLE_LIMIT = float(os.getenv('ANTENNA_IDLE_LIMIT', '90'))
+ROLL = int(os.getenv('ANTENNA_ROLL_MIB', '512')) * 1024 ** 2
+SETTLE = float(os.getenv('ANTENNA_SETTLE', '10'))
+PIECE = 32 * 65536
+LOST = (Stalled, ConnectionError, OSError)
+DIAGNOSE = r"""date +%T; grep -i ':15B3 ' /proc/net/tcp /proc/net/tcp6; grep wlan0 /proc/net/wireless; grep MemAvail /proc/meminfo
+for p in /proc/[0-9]*; do n=$(cat $p/cmdline 2>/dev/null | tr '\0' ' '); case "$n" in toybox*|cat*|dd*|*'while read op'*) echo "${p#/proc/} ${n:0:30} $(cat $p/wchan 2>/dev/null) $(grep State $p/status)";; esac; done"""
+
+
+class Team:
+    """Several holders of the same numbered file. One reads, the rest are spares."""
+    def __init__(self, index, note):
+        self.index, self.note = index, note
+        self.ready, self.stop, self.made = [], threading.Event(), threading.Event()
+        self.path = f'{recorder.DIR}/TimeShifting.ts.{index}'
+        self.threads = [threading.Thread(target=self._make, daemon=True)]
+        self.threads += [threading.Thread(target=self._hold, daemon=True) for _ in range(HOLDERS)]
+        for t in self.threads:
+            t.start()
+
+    def _make(self):
+        # Once only: making it again after the TV removed the name would give a different file.
+        while not self.stop.is_set():
+            try:
+                remote(f'[ -e {self.path} ] || : > {self.path}; [ -e {self.path} ] && echo made')
+                break
+            except Exception as e:
+                self.note(f'File {self.index} not prepared: {type(e).__name__}')
+                self.stop.wait(2)
+        self.made.set()
+
+    def _hold(self):
+        h = None
+        self.made.wait()
+        while not self.stop.is_set():
+            try:
+                h = h or Holder(recorder.TV)
+                if h.open(self.path, 20):
+                    if self.stop.is_set():
+                        break
+                    self.ready.append(h)
+                    self.note(f'File {self.index} held ({len(self.ready)})')
+                    return
+            except LOST as e:
+                self.note(f'File {self.index} holder retry: {e}')
+                if h:
+                    h.close()
+                h = None
+                try:
+                    cmd(['adb', 'connect', recorder.TV], 10)
+                except Exception:
+                    pass
+                self.stop.wait(2)
+        if h:
+            h.close()
+
+    def take(self):
+        return self.ready.pop(0) if self.ready else None
+
+    def close(self):
+        self.stop.set()
+        while self.ready:
+            self.ready.pop().close()
+
+    def tidy(self):
+        """Remove the prepared file if the TV never used it."""
+        try:
+            remote(f'[ -e {self.path} ] && [ ! -s {self.path} ] && rm {self.path}; true')
+        except Exception:
+            pass
+
+
+class Sync:
+    """Count breaks in the 188-byte transport packet rhythm and blank pages."""
+    def __init__(self):
+        self.phase, self.breaks, self.blank = 0, 0, 0
+
+    def feed(self, d):
+        self.blank += sum(4096 for i in range(0, len(d), 4096) if not d.count(b'\0', i, i + 4096) < 4096)
+        at = self.phase
+        while at is not None and at < len(d):
+            s = d[at::188]
+            if s.count(71) == len(s):
+                break
+            bad = at + 188 * next(i for i, b in enumerate(s) if b != 71)
+            self.breaks += 1
+            at = next((j for j in range(bad + 1, max(bad + 1, len(d) - 188 * 5)) if d[j:j + 188 * 5:188] == b'G' * 5), None)
+        self.phase = 0 if at is None else (at - len(d)) % 188
+
+
+def keep_awake(on):
+    if os.name == 'nt':
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
+
+
+def record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None):
+    """Press Select (or key) once the first file is held. join=N waits for file N and sends no key by itself."""
+    stop = stop or threading.Event()
+    if join is None:
+        recorder.check()
+        key = key or 23
+    elif remote('getprop ro.serialno') != recorder.SERIAL:
+        raise RuntimeError('TV serial did not match')
+    name = re.sub(r'[^\w .()-]+', '-', title.strip())[:60].strip(' .') or 'Antenna'
+    folder = LIBRARY / (dt.datetime.now().strftime('%Y-%m-%d %H-%M-%S') + ' ' + name)
+    folder.mkdir(parents=True)
+    target, lock = folder / 'Recording.ts', threading.Lock()
+    status = dict(title=name, start=dt.datetime.now().isoformat(timespec='seconds'), requested_seconds=seconds,
+                  stalls=0, gaps=0, files=0)
+
+    def note(text, log='checkpoint.txt'):
+        with lock:
+            try:
+                with (folder / log).open('a', encoding='utf8') as f:
+                    print(dt.datetime.now().isoformat(timespec='seconds'), text, file=f)
+            except OSError:
+                pass
+
+    def update(state):
+        status.update(state=state, bytes=total, elapsed=int(time.monotonic() - started),
+                      sync_events=sync.breaks, sync_loss=sync.breaks > 0, blank_bytes=sync.blank)
+        try:
+            (folder / 'status.tmp').write_text(json.dumps(status, indent=2), encoding='utf8')
+            (folder / 'status.tmp').replace(folder / 'status.json')
+        except OSError:
+            pass
+        report(state, target, status.copy())
+
+    def watch():
+        while not done.wait(30):
+            try:
+                note(remote(f"df -k {recorder.USB} | tail -1; dumpsys window | grep mCurrentFocus").replace('\n', ' | '), 'tv.log')
+            except Exception as e:
+                note(f'TV check failed: {type(e).__name__}', 'tv.log')
+
+    def diagnose():
+        try:
+            note(remote(DIAGNOSE), 'stall.log')
+        except Exception as e:
+            note(f'No diagnosis: {type(e).__name__}', 'stall.log')
+
+    def make_replay():
+        try:
+            remux(target, done)
+        except Exception as e:
+            note(f'Replay failed, raw capture kept: {e}')
+
+    total, sync, done, started = 0, Sync(), threading.Event(), time.monotonic()
+    keep_awake(True)
+    index = join or 0
+    team, following, holder = Team(index, note), None, None
+    out = target.open('wb', buffering=0)
+    mux = threading.Thread(target=make_replay, daemon=True)
+    mux.start()
+    threading.Thread(target=watch, daemon=True).start()
+    state = 'Interrupted'
+    try:
+        update('Starting')
+        # A channel change still settling can delete the prepared file, so it must
+        # survive SETTLE seconds before the key is sent.
+        made = time.monotonic()
+        while not stop.wait(.2):
+            if team.ready and not key:
+                break
+            if time.monotonic() - made < SETTLE:
+                continue
+            if team.ready and remote(f'[ -e {team.path} ] && echo yes; true') == 'yes':
+                break
+            if time.monotonic() - started > 6 * SETTLE:
+                state = 'Missed startup, no file held'
+                return folder
+            note('The prepared file was removed. Preparing it again')
+            team.close()
+            team, made = Team(index, note), time.monotonic()
+        if key:
+            remote(f'input keyevent {key}')
+        started = last = shown = tried = time.monotonic()
+        position, lost, status['files'] = 0, None, 1
+
+        def write(d):
+            nonlocal total, position
+            out.write(d)
+            sync.feed(d)
+            total += len(d)
+            position += len(d)
+
+        def drain(h):
+            for block in (4096, 64, 1):
+                while (d := h.read(block, 128, READ_TIMEOUT)):
+                    write(d)
+
+        while True:
+            now = time.monotonic()
+            if stop.is_set() or now - started >= seconds:
+                state = 'Stopped by user' if stop.is_set() else 'Timer ended' if total else 'Missed startup, no data'
+                break
+            if shutil.disk_usage(folder).free < RESERVE:
+                state = 'Stopped, disk reserve reached'
+                break
+            if now - shown >= 1:
+                update('Recording')
+                shown = now
+            data = b''
+            if not holder and not lost:
+                holder = team.take()
+                if holder and position:
+                    try:
+                        holder.skip(position)
+                        note(f'Spare continues file {index} at {position}')
+                    except LOST as e:
+                        note(f'Spare failed: {e}')
+                        holder.close()
+                        holder = None
+                        continue
+                elif not holder:
+                    lost = now
+                    status['gaps'] += 1
+                    note(f'GAP: no holder left for file {index} at {position}. Waiting for the next file')
+            if holder:
+                try:
+                    data = holder.read(timeout=READ_TIMEOUT)
+                except LOST as e:
+                    status['stalls'] += 1
+                    note(f'STALL {status["stalls"]} file {index} at {position}: {e}')
+                    threading.Thread(target=diagnose, daemon=True).start()
+                    holder.close()
+                    holder = None
+                    continue
+            if data:
+                if not total:
+                    started = now
+                    note('First data')
+                write(data)
+                last = now
+            elif not total:
+                if now - started > start_timeout:
+                    state = 'Missed startup, no data'
+                    break
+                stop.wait(.5)
+                continue
+            if (position >= ROLL or lost) and not following:
+                following = Team(index + 1, note)
+            idle = now - last
+            fresh = None
+            if following and following.ready and (lost or not data and idle >= 5):
+                fresh = following.take()
+                try:
+                    head = fresh.read(timeout=READ_TIMEOUT)
+                except LOST as e:
+                    note(f'File {index + 1} holder failed: {e}')
+                    fresh.close()
+                    continue
+                if not head:
+                    following.ready.append(fresh)
+                    fresh = None
+            if fresh:
+                if holder:
+                    try:
+                        drain(holder)
+                    except LOST as e:
+                        status['stalls'] += 1
+                        note(f'STALL {status["stalls"]} at the end of file {index}, {position}: {e}')
+                        holder.close()
+                        holder = team.take()
+                        try:
+                            if holder:
+                                holder.skip(position)
+                                drain(holder)
+                        except LOST as e:
+                            status['gaps'] += 1
+                            note(f'GAP at the end of file {index}: {e}')
+                    if holder:
+                        holder.close()
+                note(f'File {index} finished at {position}')
+                team.close()
+                team, following, holder, lost = following, None, fresh, None
+                index, position, last = index + 1, 0, time.monotonic()
+                write(head)
+                status['files'] += 1
+                continue
+            if lost and now - lost > 45 * 60 or not lost and idle > IDLE_LIMIT:
+                state = 'Interrupted, source ended'
+                break
+            if not lost and idle > 20 and now - tried > 20 and team.ready:
+                tried = now
+                note(f'No new data for {idle:.0f}s at {position}. Trying a spare')
+                threading.Thread(target=diagnose, daemon=True).start()
+                holder.close()
+                holder = None
+                continue
+            if len(data) < PIECE:
+                stop.wait(1)
+        return folder
+    finally:
+        done.set()
+        out.close()
+        if holder:
+            holder.close()
+        for t in (team, following):
+            if t:
+                t.close()
+                t.tidy()
+        mux.join(60)
+        try:
+            status['playable_seconds'] = round(float(cmd(['ffprobe', '-v', 'quiet', '-show_entries', 'format=duration',
+                                                          '-of', 'csv=p=0', str(folder / 'Replay.ts')], 60)), 1)
+        except Exception:
+            pass
+        if status['gaps'] or sync.blank or sync.breaks:
+            state += ' | Possible gap in replay'
+        note(state)
+        update(state)
+        keep_awake(False)
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__)
+    how = p.add_mutually_exclusive_group(required=True)
+    how.add_argument('--antenna-highlighted', action='store_true', help='press Select on the highlighted tile')
+    how.add_argument('--join', type=int, metavar='N', help='wait for file N, send no key')
+    p.add_argument('--minutes', type=int, default=20)
+    p.add_argument('--title', default='Antenna')
+    a = p.parse_args()
+    if not 1 <= a.minutes <= 480:
+        p.error('Choose 1 to 480 minutes')
+    seen = [0, '']
+
+    def progress(state, path, d):
+        if state != seen[1] or time.monotonic() - seen[0] > 300:
+            seen[:] = [time.monotonic(), state]
+            print(dt.datetime.now().strftime('%H:%M:%S'), state, d['elapsed'], 's', d['bytes'], 'bytes, stalls', d['stalls'], 'gaps', d['gaps'], flush=True)
+    folder = record(a.title, a.minutes * 60, report=progress, join=a.join, start_timeout=30 if a.join is None else 2700)
+    result = json.loads((folder / 'status.json').read_text(encoding='utf8'))
+    print(json.dumps(result), flush=True)
+    sys.exit(0 if result['state'].startswith('Timer ended') else 1)
