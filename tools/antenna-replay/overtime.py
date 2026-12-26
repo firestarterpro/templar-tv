@@ -13,8 +13,9 @@ the answer is logged. The exception is a job someone else has changed, which is 
 import datetime as dt
 import json, re, sys, time, urllib.request
 from pathlib import Path
+from game_length import GAME_MINUTES
 
-FLOOR = 210 * 60      # shortest length of a real game recording
+FLOOR = GAME_MINUTES * 60  # shortest length of a real game recording, see game_length.py
 REAL_GAME = 120 * 60  # shorter jobs are tests and are left alone
 TAIL = 10 * 60        # kept after the game is first seen to be over
 FALLBACK = 45 * 60    # extra time when the scoreboard cannot be read
@@ -25,7 +26,7 @@ STEP = 10 * 60        # how far the end moves at a time
 NOTICE = 2 * 60       # move it this long before the recorder would stop
 GAP = 3 * 60          # left free before the next job
 TICK = 30
-RUNNING = ('Starting', 'Waiting', 'Recording', 'Paused, not antenna')
+RUNNING = ('Starting', 'Waiting', 'Recording', 'Paused, not antenna', 'Paused, no signal')
 LEAGUES = ('basketball/nba', 'football/nfl', 'baseball/mlb', 'hockey/nhl')
 URL = 'https://site.api.espn.com/apis/site/v2/sports/{}/scoreboard?dates={}'
 

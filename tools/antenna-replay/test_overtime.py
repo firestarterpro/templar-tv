@@ -77,6 +77,14 @@ class Jobs(unittest.TestCase):
             o.tick(self.lib, START.timestamp() + 60, {}, lambda *a: lambda: 'live')
             self.assertIsNone(self.control())
 
+    def test_a_paused_recording_is_still_extended(self):
+        (self.lib / 'r').mkdir()
+        for state in ('Paused, no signal', 'Paused, not antenna | Possible gap in replay'):
+            (self.lib / 'r' / 'status.json').write_text(json.dumps(dict(job='a', state=state)))
+            o.tick(self.lib, START.timestamp() + 60, {}, lambda *a: lambda: 'live')
+            self.assertEqual(offset(self.control()['end']), P, state)
+            (self.lib / 'jobs' / 'a.control.json').unlink()
+
     def test_finished_recording_is_not_touched(self):
         (self.lib / 'r').mkdir()
         (self.lib / 'r' / 'status.json').write_text(json.dumps(dict(job='a', state='Stopped by user')))

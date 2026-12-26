@@ -33,7 +33,7 @@ Use this one for long recordings. It uses the same settings and output files, an
 
     python overtime.py <library folder>
 
-- For a job titled like "Game Jazz at Pacers" that is 2 hours or longer, it sets the end to at least 3.5 hours, so ordinary overtime does not change the file length or hint at a close game.
+- For a job titled like "Game Jazz at Pacers" that is 2 hours or longer, it sets the end to at least 3.5 hours (`ANTENNA_GAME_MIN`, in `game_length.py`), so ordinary overtime does not change the file length or hint at a close game.
 - After that it moves the end forward only while the game is still on or has not started, up to 3 hours extra, and never into the next job. It reads only the game's state from ESPN's public scoreboard, never scores, and logs nothing about it. The feed is unofficial; if it cannot be read, the recording gets about 45 extra minutes.
 - A job whose control file was written by anyone else is left alone.
 
