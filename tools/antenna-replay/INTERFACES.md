@@ -20,8 +20,8 @@ Each recording is one folder: `YYYY-MM-DD HH-MM-SS Title`, in the recording mach
 
 | File | Contents |
 | --- | --- |
-| `Recording.ts` | Raw transport stream exactly as saved. Append-only. It holds every program of the channel, so choose streams by type, not by index. |
-| `Replay.ts` | First video and all audio of the first program, copied without re-encoding and written about a second behind. Use this one for playback and analysis. |
+| `Recording.ts` | Raw transport stream exactly as saved. Append-only. The TV saves only the channel it is tuned to: one video and its audio tracks, no subchannels and no station table. |
+| `Replay.ts` | The same video and audio, copied without re-encoding and written about a second behind. Use this one for playback and analysis. |
 | `status.json` | Current state, replaced about once a second. |
 | `checkpoint.txt` | Event log, one line per event: `YYYY-MM-DDTHH:MM:SS text`, local time. Append-only. |
 | `tv.log` | Every 30 s: free space on the TV's drive and the app in front. |
@@ -50,6 +50,7 @@ After the TV's drive fills, the recorder stays 32 MiB behind the broadcast on pu
 | `sync_events` | number | Breaks in the stream's packet rhythm, usually weak signal |
 | `sync_loss` | true/false | `sync_events` is above 0 |
 | `blank_bytes` | number | Empty data saved |
+| `planned_channel` | text or null | The channel asked for, such as `"29.1"`. Missing in older recordings. Use this one; the first line of `channels.jsonl` may differ. |
 | `playable_seconds` | number | Length of `Replay.ts`. Only added at the end, and missing if it couldn't be measured. |
 
 ### Telling the state (works now)
@@ -71,19 +72,46 @@ Growth can pause for several seconds at a file change. Don't alert before 90 sec
 
 Useful `checkpoint.txt` texts: `First data`, `File N finished at ...`, `The TV now loops over ...`, `STALL`, `GAP`, `OLD FOOTAGE`, `No new data for`.
 
-## Starting a recording (works now)
+## Starting a recording on a channel (works, partly tested)
+
+    python record_channel.py --channel 29.1 --minutes 180 --title "Game Away at Home"
+
+One command that tunes the TV through its Guide and records. It runs in the foreground until the recording ends, and writes an ordinary recording folder. Its line `folder: <path>` appears as soon as the folder exists. If a start saves nothing it is tried again, up to three times, so use the last `folder:` line.
+
+- `--channel` can come from `ANTENNA_PLANNED_CHANNEL` instead. It is written to `status.json` as `planned_channel`.
+- `--minutes` counts from the command's start, 1 to 480. Allow about a minute for tuning.
+- Send SIGTERM to stop it cleanly. It ends with code 7 and keeps the files.
+- One recording at a time: it holds `recorder.lock` in the library folder, and also refuses if another recording's `status.json` is fresh.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Finished as planned |
+| 1 | Unexpected error |
+| 2 | Wrong arguments |
+| 3 | Could not reach the TV |
+| 4 | TV in use, left alone: a button was pressed in the last 20 minutes, or it shows something other than the antenna |
+| 5 | Could not tune: channel not recognised in the Guide, or its picture not learned yet |
+| 6 | Already recording |
+| 7 | Stopped early, what was saved is usable |
+| 8 | Tuned, but nothing was saved |
+
+The channel is recognised by its picture in the Guide. Highlight a channel there and run `python record_channel.py --learn 5.1` once. Pictures go to `ANTENNA_TILES`, by default `tiles/` beside the script, and are not in this repository.
+
+Tested: this command against an imitation Guide, every exit code except 1 (`rehearsal/test_channel.py`). An earlier version of the same steps tuned the real TV to 29.1. **Not tested on the real TV: this command itself, and channels 5.1 and 8.1.**
+
+## Starting a recording by hand (works now)
 
     python capture.py --antenna-highlighted --minutes 180 --title "Game Away at Home"
 
 This presses Select on whatever is highlighted on the TV. From Python:
 
-    folder = capture.record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None)
+    folder = capture.record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None, planned_channel=None)
 
 `stop` is a `threading.Event`. `report(state, path, status)` is called about once a second and must return quickly. The exit code is 0 for `Timer ended` and 1 otherwise.
 
 Settings, all from the environment: `ANTENNA_TV`, `ANTENNA_SERIAL`, `ANTENNA_USB` (optional), `ANTENNA_LIBRARY`, `ANTENNA_RESERVE_GIB` (15). Never commit their values.
 
-There is no way yet to choose a channel by number, or to extend a running recording from another process.
+There is no way yet to extend a running recording from another process.
 
 ## Jobs (planned)
 
@@ -118,7 +146,6 @@ A job writes one ordinary recording folder, with everything described above. `st
 
 | Field | Meaning |
 | --- | --- |
-| `planned_channel` | The channel the job asked for, such as `"29.1"`, or `null`. Use this one; the first line of `channels.jsonl` may differ. |
 | `job` | The job's `id`, or `null` |
 | `planned_end` | Current planned end, with offset. Changes when the job is extended. |
 | `reason` | Why a job was refused or ended early, or `null` |

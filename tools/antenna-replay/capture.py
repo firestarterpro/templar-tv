@@ -121,7 +121,7 @@ def keep_awake(on):
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
 
 
-def record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None):
+def record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None, planned_channel=None):
     """Press Select (or key) once the first file is held. join=N waits for file N and sends no key by itself."""
     stop = stop or threading.Event()
     recorder.find_usb()
@@ -135,7 +135,7 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
     folder.mkdir(parents=True)
     target, lock = folder / 'Recording.ts', threading.Lock()
     status = dict(title=name, start=dt.datetime.now().isoformat(timespec='seconds'), requested_seconds=seconds,
-                  stalls=0, gaps=0, files=0, loops=0, stale_pages=0)
+                  stalls=0, gaps=0, files=0, loops=0, stale_pages=0, planned_channel=planned_channel)
 
     def note(text, log='checkpoint.txt'):
         with lock:
