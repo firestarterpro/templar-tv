@@ -15,6 +15,18 @@ From this directory, highlight Antenna in Inputs or a different live channel in 
 
 Leave the PC awake and TV tuned. Monitor status.json and open Replay.ts in VLC. A missed startup requires a fresh tune. Normal completion ends the reader and leaves the TV playing. Switching inputs or a new USB segment can interrupt capture. The reader attempts to open the next numbered file as the current file approaches 1 GiB. Timing is device-specific. Complete games are unverified.
 
+### Piecewise recorder (capture.py)
+
+Use this one for long recordings. It uses the same settings and output files, and is written for Windows and Linux (Linux not yet tried).
+
+    python capture.py --antenna-highlighted --minutes 20 --title "Antenna test"
+
+- It copies small pieces with a time limit. If a piece hangs, one of two spare readers continues from the last saved byte.
+- The TV removes each file's name 12 to 25 ms after creating it, so waiting for the name sometimes misses it. This recorder creates the next empty file early and holds it open, and the TV then writes into that file.
+- Only one reader is active at a time. Two at once produced blank data.
+- stall.log and tv.log record what the TV was doing. The settings are listed at the top of capture.py.
+- 2026-12-26, real TV: a first version that waited for names stopped at 46 of 80 minutes. The current method recorded 80 of 80 minutes across two file changes with no hang. Hang recovery is only rehearsed with injected hangs. A full game length and a full TV drive are not yet verified.
+
 To copy a finished replay, pass its actual path to the following command.
 
     python server_save.py "Recordings/<folder>/Replay.ts"
