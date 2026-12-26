@@ -19,6 +19,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -177,7 +178,10 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
             .setDefaultRequestProperties(mapOf("Authorization" to JellyfinClient.authHeader(config.apiKey)))
             .setAllowCrossProtocolRedirects(true)
         val extractors = DefaultExtractorsFactory().setTsExtractorTimestampSearchBytes(TS_SEARCH_BYTES)
-        val p = ExoPlayer.Builder(this, PlayerSound.renderers(this, decoded = controls?.decodedSound == true)).setMediaSourceFactory(DefaultMediaSourceFactory(http, extractors)).build()
+        val p = ExoPlayer.Builder(this, PlayerSound.renderers(this, decoded = controls?.decodedSound == true)).setMediaSourceFactory(DefaultMediaSourceFactory(http, extractors))
+            // Keeps what was just played, so small steps back don't load it again. It counts towards the same memory limit.
+            .setLoadControl(DefaultLoadControl.Builder().setBackBuffer(BACK_BUFFER_MS, true).build())
+            .build()
         player = p
         view.player = p
         // The screen stays on only while something is actually playing, not while paused.
@@ -371,6 +375,8 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
          * knows no length, cannot skip, and "Resume" starts from the beginning.
          */
         private const val TS_SEARCH_BYTES = 5_600 * TsExtractor.TS_PACKET_SIZE
+
+        private const val BACK_BUFFER_MS = 5_000
 
         private const val EXTRA_URLS = "urls"
         private const val EXTRA_TITLES = "titles"

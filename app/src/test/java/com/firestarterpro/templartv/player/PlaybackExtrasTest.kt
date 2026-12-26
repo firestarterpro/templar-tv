@@ -11,7 +11,7 @@ class PlaybackExtrasTest {
     @Test fun speedMovesInSmallStepsAndStopsAtTheEnds() {
         assertEquals(1.05f, Speeds.step(1f, up = true), 0f)
         assertEquals(2f, Speeds.step(2f, up = true), 0f)
-        assertEquals(0.25f, Speeds.step(0.25f, up = false), 0f)
+        assertEquals(0.1f, Speeds.step(0.1f, up = false), 0f)
     }
 
     @Test fun twentyStepsUpAndDownEndExactlyWhereTheyBegan() {
@@ -24,6 +24,7 @@ class PlaybackExtrasTest {
 
     @Test fun speedLabels() {
         assertEquals("Normal", Speeds.label(1f))
+        assertEquals("0.1x", Speeds.label(0.1f))
         assertEquals("0.5x", Speeds.label(0.5f))
         assertEquals("1.25x", Speeds.label(1.25f))
         assertEquals("2x", Speeds.label(2f))

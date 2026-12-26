@@ -26,7 +26,7 @@ import android.widget.TextView
 import com.firestarterpro.templartv.R
 import com.firestarterpro.templartv.jellyfin.ResumeQuestion
 
-enum class PlayerButton { SKIP_INTRO, PREVIOUS, BACK, PLAY, FORWARD, NEXT, AB, SLOW, QUEUE, SETTINGS }
+enum class PlayerButton { SKIP_INTRO, PREVIOUS, BACK, PLAY, FORWARD, NEXT, REPLAY, AB, SLOW, QUEUE, SETTINGS }
 
 /**
  * Everything drawn over the picture: title, time bar, buttons, the side panel and short messages.
@@ -119,15 +119,17 @@ class PlayerOverlay(context: Context, private val host: Host) : FrameLayout(cont
         if (layer == Layer.CONTROLS) restartHiding()
     }
 
-    fun setSkipLabels(settings: SkipSettings) {
-        (buttons[PlayerButton.BACK] as TextView).text = "−${settings.backSec} s"
-        (buttons[PlayerButton.FORWARD] as TextView).text = "+${settings.forwardSec} s"
+    fun setSkipLabels(settings: SkipSettings, frame: Boolean = false) {
+        (buttons[PlayerButton.BACK] as TextView).text = if (frame) "−1 f" else "−${settings.backSec} s"
+        (buttons[PlayerButton.FORWARD] as TextView).text = if (frame) "+1 f" else "+${settings.forwardSec} s"
     }
 
     fun setButtons(hasQueue: Boolean, ab: AbState, slow: Boolean, skipIntro: Boolean) {
         for (b in listOf(PlayerButton.PREVIOUS, PlayerButton.NEXT, PlayerButton.QUEUE)) buttons.getValue(b).visibility = if (hasQueue) VISIBLE else GONE
         (buttons[PlayerButton.AB] as TextView).text = when (ab) { AbState.OFF -> "A-B"; AbState.A_SET -> "A set"; AbState.ON -> "A-B on" }
         (buttons[PlayerButton.SLOW] as TextView).text = if (slow) "Slow on" else "Slow"
+        // The row has no room for both.
+        buttons.getValue(PlayerButton.REPLAY).visibility = if (skipIntro) GONE else VISIBLE
         val intro = buttons.getValue(PlayerButton.SKIP_INTRO)
         val hadFocus = intro.hasFocus()
         intro.visibility = if (skipIntro) VISIBLE else GONE
@@ -278,13 +280,13 @@ class PlayerOverlay(context: Context, private val host: Host) : FrameLayout(cont
             view.background = buttonBackground()
             view.setOnClickListener { host.onButton(id) }
             buttons[id] = view
-            buttonRow.addView(view, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)).apply { marginEnd = dp(10) })
+            buttonRow.addView(view, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)).apply { marginEnd = dp(8) })
         }
         fun words(text: String) = text(17f).apply {
             this.text = text
             gravity = Gravity.CENTER
-            minWidth = dp(64)
-            setPadding(dp(16), 0, dp(16), 0)
+            minWidth = dp(60)
+            setPadding(dp(12), 0, dp(12), 0)
         }
         fun icon(drawable: Int, name: String) = ImageButton(context).apply {
             setImageResource(drawable)
@@ -298,6 +300,7 @@ class PlayerOverlay(context: Context, private val host: Host) : FrameLayout(cont
         add(PlayerButton.PLAY, icon(R.drawable.ic_player_play, "Play"))
         add(PlayerButton.FORWARD, words("+10 s"))
         add(PlayerButton.NEXT, icon(R.drawable.ic_player_next, "Next"))
+        add(PlayerButton.REPLAY, words("Replay"))
         add(PlayerButton.AB, words("A-B"))
         add(PlayerButton.SLOW, words("Slow"))
         add(PlayerButton.QUEUE, words("Queue"))
