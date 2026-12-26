@@ -13,7 +13,7 @@ ADB=['adb','-s',TV]
 VLC=Path(r'C:\Program Files\VideoLAN\VLC\vlc.exe')
 FLAGS=getattr(sp,'CREATE_NO_WINDOW',0)
 SERIAL=os.getenv('ANTENNA_SERIAL','')
-RESERVE=15*1024**3
+RESERVE=int(os.getenv('ANTENNA_RESERVE_GIB','15'))*1024**3
 
 def cmd(args,timeout=12):
     p=sp.run(args,stdout=sp.PIPE,stderr=sp.PIPE,timeout=timeout,creationflags=FLAGS)

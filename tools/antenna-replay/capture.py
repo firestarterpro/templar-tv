@@ -9,8 +9,8 @@ The TV removes each file's name 12 to 25 ms after creating it, too short to catc
 So the empty file is created here first and held open; the TV then writes into that same file.
 
 The buffer uses 80% of the drive's free space, then loops over the same files. From then on the
-TV's log gives the write position, and reading stays ANTENNA_MARGIN bytes behind it so that old
-footage is never read. Each loop needs one more holder per file.
+TV's log gives the write position, and reading stays ANTENNA_MARGIN bytes (32 MiB) behind it, because the
+log runs about 2 MB ahead of the data. The distance doubles if old footage is ever seen. Each loop needs one more holder per file.
 """
 import argparse, datetime as dt, json, os, re, shutil, subprocess as sp, sys, threading, time
 from pathlib import Path
@@ -27,7 +27,7 @@ ROLL = int(os.getenv('ANTENNA_ROLL_MIB', '512')) * 1024 ** 2
 SETTLE = float(os.getenv('ANTENNA_SETTLE', '10'))
 PIECE = 32 * 65536
 SUB = int(os.getenv('ANTENNA_SUB', str(1024 ** 3)))
-MARGIN = int(os.getenv('ANTENNA_MARGIN', str(1024 ** 2)))
+MARGIN = int(os.getenv('ANTENNA_MARGIN', str(32 * 1024 ** 2)))
 LOG_TAG = os.getenv('ANTENNA_LOG_TAG', 'AM_DEBUG')
 LOST = (Stalled, ConnectionError, OSError)
 DIAGNOSE = r"""date +%T; grep -i ':15B3 ' /proc/net/tcp /proc/net/tcp6; grep wlan0 /proc/net/wireless; grep MemAvail /proc/meminfo
@@ -208,7 +208,7 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
         started = last = shown = tried = time.monotonic()
         position, lost, status['files'] = 0, None, 1
         lap, size, base = 1, 0, 0      # loop number, loop length, where this file starts in the loop
-        begins, tails, old = {index: 0}, {}, None
+        begins, tails, old, margin = {index: 0}, {}, None, MARGIN
 
         def write(d):
             nonlocal total, position
@@ -233,11 +233,16 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
 
         def check_stale(d):
             # Pages identical to the previous loop would be old footage.
+            nonlocal margin
             with target.open('rb') as f:
                 f.seek(old + position)
                 was = f.read(len(d))
-            status['stale_pages'] += sum(d[i:i + 4096] == was[i:i + 4096] and d.count(b'\0', i, i + 4096) < 4096
-                                         for i in range(0, len(was) - 4095, 4096))
+            stale = sum(d[i:i + 4096] == was[i:i + 4096] and d.count(b'\0', i, i + 4096) < 4096
+                        for i in range(0, len(was) - 4095, 4096))
+            if stale:
+                status['stale_pages'] += stale
+                margin = min(margin * 2, MARGIN * 4)
+                note(f'OLD FOOTAGE: {stale} pages of file {index} at {position}. Staying {margin} bytes behind')
 
         def enter(n):
             # Move to file n of a later loop, using a holder that has not read it yet.
@@ -248,7 +253,9 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
 
         while True:
             now = time.monotonic()
-            if stop.is_set() or now - started >= seconds:
+            # In the loop the copy runs behind the broadcast, so the last part needs extra time.
+            behind = margin * (now - started) / total if lap > 1 else 0
+            if stop.is_set() or now - started >= seconds + behind:
                 state = 'Stopped by user' if stop.is_set() else 'Timer ended' if total else 'Missed startup, no data'
                 break
             if shutil.disk_usage(folder).free < RESERVE:
@@ -279,8 +286,8 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
                 written = (head.laps * size + (head.end or 0)) - (lap - 1) * size - base
                 last_file = size - base < SUB
                 goal = size - base if last_file else SUB
-                pieces = max(0, min(PIECE, goal - position, written - MARGIN - position)) // 65536
-                if holder and goal - position < 65536 and written >= goal + MARGIN:
+                pieces = max(0, min(PIECE, goal - position, written - margin - position)) // 65536
+                if holder and goal - position < 65536 and written >= goal + margin:
                     try:
                         if last_file:
                             exactly(holder, goal - position)
@@ -336,6 +343,8 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
                 continue
             if lap == 1 and (position >= ROLL or lost) and not following:
                 following = teams[index + 1] = Team(index + 1, note)
+            if lap > 1 and not pieces and time.monotonic() - head.seen < 30:
+                last = now     # waiting on purpose, the TV is still writing
             idle = now - last
             fresh = None
             if following and following.ready and (lost or not data and idle >= 5):
@@ -432,7 +441,7 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
                                                           '-of', 'csv=p=0', str(folder / 'Replay.ts')], 60)), 1)
         except Exception:
             pass
-        if status['gaps'] or sync.blank or sync.breaks:
+        if status['gaps'] or status['stale_pages'] or sync.blank or sync.breaks:
             state += ' | Possible gap in replay'
         note(state)
         update(state)
