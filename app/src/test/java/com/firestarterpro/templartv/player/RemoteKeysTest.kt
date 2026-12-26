@@ -8,6 +8,8 @@ import android.view.KeyEvent.KEYCODE_DPAD_RIGHT
 import android.view.KeyEvent.KEYCODE_DPAD_UP
 import android.view.KeyEvent.KEYCODE_F1
 import android.view.KeyEvent.KEYCODE_F6
+import android.view.KeyEvent.KEYCODE_F7
+import android.view.KeyEvent.KEYCODE_F11
 import android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
 import android.view.KeyEvent.KEYCODE_MEDIA_NEXT
 import android.view.KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD
@@ -85,6 +87,7 @@ class RemoteKeysTest {
             assertEquals(RemoteAction.SkipBack to null, tap(KEYCODE_MEDIA_SKIP_BACKWARD, layer))
             assertEquals(RemoteAction.ChangeStep to null, tap(KEYCODE_PROG_RED, layer))
             assertEquals(listOf(-15, -5, -1, 1, 5, 15), (KEYCODE_F1..KEYCODE_F6).map { (tap(it, layer).first as RemoteAction.SkipBy).seconds })
+            assertEquals(listOf(0.1f, 0.25f, 0.5f, 1f, 2f), (KEYCODE_F7..KEYCODE_F11).map { (tap(it, layer).first as RemoteAction.SetSpeed).speed })
             assertEquals(RemoteAction.ToggleSlow to null, tap(KEYCODE_PROG_GREEN, layer))
             assertEquals(RemoteAction.Replay to null, tap(KEYCODE_PROG_YELLOW, layer))
             assertEquals(RemoteAction.MarkAb to null, tap(KEYCODE_PROG_BLUE, layer))

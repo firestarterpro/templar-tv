@@ -91,6 +91,8 @@ class PlayerControls(
     private var jog: Boolean? = null
     private var jogAskedAt = 0L
     private var speedBeforeReplay = 1f
+    /** Dolby or DTS sound is switched off, because it can't be slowed down as it is. */
+    private var soundMuted = false
     /** "Play next" off or the sleep timer paused us at the end of a video. */
     private var stoppedAtEnd = false
     /** Decoding this video's sound left it silent, so don't try again: it would go back and forth. */
@@ -217,6 +219,8 @@ class PlayerControls(
         endReplay(quietly = true)
         nightMode.release()
         player?.let {
+            // The next player decides for itself whether this sound has to be off.
+            if (soundMuted) muteSound(it, false)
             trackChoices = it.trackSelectionParameters
             it.removeListener(listener)
         }
@@ -256,6 +260,7 @@ class PlayerControls(
             RemoteAction.ChangeStep -> if (kind == PlayKind.MUSIC) showQueue() else changeStep()
             RemoteAction.Replay -> if (kind == PlayKind.MUSIC) showQueue() else startReplay(p)
             RemoteAction.ToggleSlow -> toggleSlow()
+            is RemoteAction.SetSpeed -> changeSpeed(action.speed)
             RemoteAction.MarkAb -> markAb(p)
             RemoteAction.HideLayer -> overlay.hideLayer()
             RemoteAction.Leave -> owner.leave()
@@ -382,7 +387,7 @@ class PlayerControls(
         speed = speedBeforeReplay
         player?.let {
             it.setPlaybackSpeed(speed)
-            muteSound(it, false)
+            if (soundMuted && speed > QUIET_SPEED) muteSound(it, false)
         }
         if (quietly) return
         overlay.say(Speeds.label(speed))
@@ -390,6 +395,7 @@ class PlayerControls(
     }
 
     private fun muteSound(p: ExoPlayer, mute: Boolean) {
+        soundMuted = mute
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, mute).build()
     }
 
@@ -530,7 +536,7 @@ class PlayerControls(
             "size" -> { prefs.subtitleSize = SubtitleSize.valueOf(value); styleSubtitles() }
             "colour" -> { prefs.subtitleColour = SubtitleColour.valueOf(value); styleSubtitles() }
             "subtitle_box" -> { prefs.subtitleBox = !prefs.subtitleBox; styleSubtitles() }
-            "audio" -> choose(p, C.TRACK_TYPE_AUDIO, value)
+            "audio" -> { soundMuted = false; choose(p, C.TRACK_TYPE_AUDIO, value) }
             "ab" -> markAb(p)
             "loop" -> { loop = LoopMode.valueOf(value); p.repeatMode = repeatMode(); updateStopAtEnd() }
             "shuffle" -> toggleShuffle(p)
@@ -704,11 +710,20 @@ class PlayerControls(
 
     /** Opens the player again when Dolby or DTS sound has to be decoded here, or no longer has to be. */
     private fun checkSound() {
+        if (soundMuted) {
+            if (speed > QUIET_SPEED && !replay.active) player?.let { muteSound(it, false) }
+            return
+        }
         val format = selectedFormat(C.TRACK_TYPE_AUDIO) ?: return
         val mime = format.sampleMimeType
         if (!PlayerSound.isUntouched(mime)) return
         val needed = PlayerSound.needsDecoding(speed, prefs.night, mime)
         if (needed == decodedSound) return
+        // This slow, sound is only a rumble: not worth opening the video again.
+        if (needed && speed <= QUIET_SPEED) {
+            player?.let { muteSound(it, true) }
+            return
+        }
         if (needed && (decodingFailed || !PlayerSound.canDecode(format))) {
             overlay.say("This TV can't slow down or even out this kind of sound", LONG_MESSAGE_MS)
             return
@@ -824,6 +839,8 @@ class PlayerControls(
     private companion object {
         const val TICK_MS = 250L
         const val SCRUB_TICK_MS = 50L
+        /** At this speed and below, Dolby and DTS sound is off instead of slowed. */
+        const val QUIET_SPEED = 0.25f
         const val JOG_WAIT_MS = 1_000L
         const val LONG_MESSAGE_MS = 4_000L
         const val RESTART_OK_MS = 10_000L

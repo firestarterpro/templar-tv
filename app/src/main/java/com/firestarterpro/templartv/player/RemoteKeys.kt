@@ -19,6 +19,7 @@ sealed interface RemoteAction {
     data class StepFrame(val forward: Boolean) : RemoteAction
     /** A jump of its own size, whatever the step is set to. */
     data class SkipBy(val seconds: Int) : RemoteAction
+    data class SetSpeed(val speed: Float) : RemoteAction
     /** Down: the next step size. */
     data object ChangeStep : RemoteAction
     /** Down, held. */
@@ -76,6 +77,7 @@ class RemoteKeys {
             KeyEvent.KEYCODE_PROG_GREEN -> RemoteAction.ToggleSlow
             KeyEvent.KEYCODE_PROG_YELLOW -> RemoteAction.Replay
             KeyEvent.KEYCODE_PROG_BLUE -> RemoteAction.MarkAb
+            in KeyEvent.KEYCODE_F7..KeyEvent.KEYCODE_F11 -> RemoteAction.SetSpeed(SPEEDS[keyCode - KeyEvent.KEYCODE_F7])
             KeyEvent.KEYCODE_BACK -> null
             else -> if (layer == Layer.HIDDEN) whileHidden(keyCode) else RemoteAction.PassOn
         }
@@ -139,5 +141,8 @@ class RemoteKeys {
     private companion object {
         /** F1 to F6, in seconds. */
         val FIXED_STEPS = listOf(-15, -5, -1, 1, 5, 15)
+
+        /** F7 to F11. */
+        val SPEEDS = listOf(0.1f, 0.25f, 0.5f, 1f, 2f)
     }
 }

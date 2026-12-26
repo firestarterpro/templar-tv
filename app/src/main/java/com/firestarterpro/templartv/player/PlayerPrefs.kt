@@ -80,7 +80,7 @@ class PlayerPrefs(context: Context) {
 
     fun show(showId: String): ShowChoice? {
         val saved = (read("show_$showId") as? String)?.split('|') ?: return null
-        val speed = saved.getOrNull(0)?.toFloatOrNull()?.takeIf { it in 0.25f..2f } ?: return null
+        val speed = saved.getOrNull(0)?.toFloatOrNull()?.takeIf { it in 0.1f..2f } ?: return null
         return ShowChoice(speed, saved.getOrNull(1)?.takeIf { it.isNotEmpty() })
     }
 

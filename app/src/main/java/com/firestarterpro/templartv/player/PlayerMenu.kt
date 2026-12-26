@@ -42,7 +42,7 @@ data class MenuState(
 object PlayerMenu {
     const val MAIN = "main"
     const val QUEUE = "queue"
-    private val SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+    private val SPEEDS = listOf(0.1f, 0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
     private val SLEEP_MINUTES = listOf(15, 30, 45, 60, 90, 120)
 
     fun title(page: String, state: MenuState): String = when (page) {
