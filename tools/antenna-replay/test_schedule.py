@@ -98,7 +98,7 @@ class ScheduleTest(unittest.TestCase):
             self.assertTrue(schedule.step())
             self.assertFalse(schedule.step())
 
-    def test_job_file_extension_and_stop(self):
+    def test_control_file_extension_and_stop(self):
         game = schedule.parse(dict(events=[event('1', schedule.now() - dt.timedelta(hours=4), ['KFAA-TV'])]))[0]
         schedule.write('schedule.json', [game])
         with self.command('Timer ended'):
@@ -111,8 +111,6 @@ class ScheduleTest(unittest.TestCase):
             control.write_text(json.dumps(dict(end=later, stop=False, by='overtime')))
             schedule.write('jobs.json', {})
             self.assertTrue(schedule.step())
-        job = json.loads((self.library / 'jobs' / f'{schedule.job_id(game)}.json').read_text())
-        self.assertEqual((job['channel'], job['end'] > game['start']), ('29.1', True))
 
     def test_every_part_is_filed(self):
         folder = self.library / 'x'
@@ -123,6 +121,17 @@ class ScheduleTest(unittest.TestCase):
         with mock.patch.object(schedule, 'publish') as publish:
             schedule.file_games()
         self.assertEqual([c.args for c in publish.call_args_list], [('x', 'Replay.ts'), ('x', 'Replay-2.ts')])
+
+    def test_linked_game_is_not_copied_again(self):
+        folder, games = self.library / 'x', self.fake.parent / 'archive' / 'Games'
+        folder.mkdir(parents=True)
+        games.mkdir(parents=True)
+        (folder / 'Replay.ts').write_bytes(b'x')
+        os.link(folder / 'Replay.ts', games / 'linked.ts')
+        schedule.write('jobs.json', {'1': dict(complete=True, parts=['x'], filed=[])})
+        with mock.patch.dict(os.environ, ANTENNA_ARCHIVE=str(games.parent)), mock.patch.object(schedule, 'publish') as publish:
+            schedule.file_games()
+        publish.assert_not_called()
 
     def test_nothing_outside_the_window(self):
         later = schedule.now() + dt.timedelta(hours=2)

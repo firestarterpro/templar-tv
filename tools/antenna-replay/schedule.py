@@ -1,7 +1,7 @@
 """Record every Mavericks game the antenna carries, with nobody starting it.
 
     python3 schedule.py list    show the games that will be recorded
-    python3 schedule.py run     wait for each game, record it, file it (the service runs this)
+    python3 schedule.py run     wait for each game and record it (the service runs this)
 
 The game list comes from ESPN's public team schedule, so moved games are picked up. That feed
 also carries scores: only the fields read in parse() are ever kept, printed or saved.
@@ -10,11 +10,12 @@ Settings (environment):
   ANTENNA_RECORD_CMD  another command in place of record_channel.py, with {channel} {minutes} {title} {job}.
   ANTENNA_TILES       the recorder's learned Guide pictures (same as record_channel.py).
   ANTENNA_TESTED      channels confirmed on the real TV (29.1). Others are warned about.
-  ANTENNA_ARCHIVE     required by run. The Sports library folder; games go to Games/ inside it.
+  ANTENNA_FILE_GAMES  1 to copy finished games into the library. Off unless set.
+  ANTENNA_ARCHIVE     the Sports library folder; games go to Games/ inside it. Needed for filing.
   ANTENNA_LIBRARY     where the recorder writes its folders (same as capture.py).
   ANTENNA_STATE       folder for schedule.json, jobs.json and the optional overrides.json.
   ANTENNA_EARLY_MIN   minutes to start before tip-off (5).
-  ANTENNA_LENGTH_MIN  minutes to keep recording after tip-off (165).
+  ANTENNA_GAME_MIN    length of a game recording, counted from the early start (210).
 
 A game marked unconfirmed is not recorded unless overrides.json gives it a channel.
 
@@ -33,7 +34,7 @@ EXCLUSIVE = {'ESPN', 'Prime Video', 'NBCSN', 'Peacock'}
 STATE = Path(os.getenv('ANTENNA_STATE') or ROOT / 'schedule-state')
 LIBRARY = Path(os.getenv('ANTENNA_LIBRARY') or ROOT / 'Recordings')
 EARLY = dt.timedelta(minutes=int(os.getenv('ANTENNA_EARLY_MIN', '5')))
-LENGTH = dt.timedelta(minutes=int(os.getenv('ANTENNA_LENGTH_MIN', '165')))
+LENGTH = dt.timedelta(minutes=int(os.getenv('ANTENNA_GAME_MIN', '210')))
 CENTRAL = ZoneInfo('America/Chicago')
 REFRESH = dt.timedelta(hours=3)
 TILES = Path(os.getenv('ANTENNA_TILES') or ROOT / 'tiles')
@@ -115,7 +116,7 @@ def games():
 
 def window(game):
     start = dt.datetime.fromisoformat(game['start'])
-    return start - EARLY, start + LENGTH
+    return start - EARLY, start - EARLY + LENGTH
 
 
 def warnings(upcoming):
@@ -168,18 +169,6 @@ def end_of(game):
         return end
 
 
-def write_job(game, title, end):
-    """Publish the job for the other tools (see INTERFACES.md)."""
-    folder = LIBRARY / 'jobs'
-    folder.mkdir(parents=True, exist_ok=True)
-    data = dict(id=job_id(game), title=title, channel=game['channel'],
-                start=window(game)[0].astimezone(CENTRAL).isoformat(), end=end.astimezone(CENTRAL).isoformat(),
-                requested_by='scheduler')
-    tmp = folder / f"{data['id']}.tmp"
-    tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
-    tmp.replace(folder / f"{data['id']}.json")
-
-
 ACTIVE = ('Starting', 'Recording', 'Paused')
 
 
@@ -203,7 +192,6 @@ def attempt(game, job, end):
     # An argument list, never a shell string.
     command = [a.format(channel=game['channel'], minutes=min(minutes, 480), title=title, job=job_id(game))
                for a in template]
-    write_job(game, title, end)
     before = folders()
     job['running'] = dict(title=title, before=sorted(f.name for f in before))
     save_job(game, job)
@@ -250,6 +238,12 @@ def replays(folder):
     return sorted(found, key=lambda n: (len(n), n)) or ['Replay.ts']
 
 
+def in_library(source):
+    """Already there as the same file (live_publish.py links it while it records)."""
+    games = Path(os.getenv('ANTENNA_ARCHIVE', '')) / 'Games'
+    return source.is_file() and any(os.path.samefile(source, f) for f in games.glob('*.ts'))
+
+
 def publish(folder, name):
     import server_save
     server_save.save(LIBRARY / folder / name)
@@ -266,6 +260,9 @@ def file_games():
         for item in [f'{folder}/{name}' for folder in job['parts'] for name in replays(folder)]:
             count, after = tries.get(item, (0, None))
             if item in job['filed'] or count >= 6 or after and now() < dt.datetime.fromisoformat(after):
+                continue
+            if in_library(LIBRARY / item):
+                job['filed'].append(item)
                 continue
             try:
                 publish(*item.split('/'))
@@ -302,7 +299,8 @@ def step():
 
 
 def run():
-    required = ['ANTENNA_ARCHIVE'] + ([] if os.getenv('ANTENNA_RECORD_CMD') else ['ANTENNA_TV', 'ANTENNA_SERIAL'])
+    filing = os.getenv('ANTENNA_FILE_GAMES') == '1'
+    required = (['ANTENNA_ARCHIVE'] if filing else []) + ([] if os.getenv('ANTENNA_RECORD_CMD') else ['ANTENNA_TV', 'ANTENNA_SERIAL'])
     for name in required:
         if not os.getenv(name):
             sys.exit(f'Set {name} first')
@@ -316,7 +314,8 @@ def run():
                 log(warning)
         try:
             step()
-            file_games()
+            if filing:
+                file_games()
         except Exception as e:
             log(f'Error, carrying on: {type(e).__name__}: {e}')
         # Also the pause between retries when the TV cannot be reached.

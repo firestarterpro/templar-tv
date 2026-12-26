@@ -1,5 +1,6 @@
 # User service for the server. Do not install until the recorder is proven and the owner agrees.
-# Settings file: ANTENNA_TV, ANTENNA_SERIAL, ANTENNA_ARCHIVE, ANTENNA_LIBRARY.
+# Settings file: ANTENNA_TV, ANTENNA_SERIAL, ANTENNA_LIBRARY.
+# To copy finished games into Sports as well: ANTENNA_FILE_GAMES=1 and ANTENNA_ARCHIVE.
 # Install: copy to ~/.config/systemd/user/, put the settings in ~/.config/antenna-scheduler.env,
 # then: systemctl --user enable --now antenna-scheduler
 # To start after a reboot with nobody logged in: loginctl enable-linger
