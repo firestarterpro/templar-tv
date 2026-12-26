@@ -34,7 +34,7 @@ if len(sys.argv) > 1:
         app = 'com.netflix' if case == 'netflix' else 'com.amazon.tv.livetv'
         return out + 'mCurrentFocus=' + app + ('/GuideActivity' if tv['guide'] else '/Player')
 
-    def record(title, seconds, stop, report, join, key, planned_channel):
+    def record(title, seconds, stop, report, join, key, planned_channel, job):
         assert tv['guide'] and rows[tv['at']] == planned_channel, 'wrong row highlighted'
         assert tv['tuned'] != planned_channel, 'did not leave the channel first'
         remote(f'input keyevent {key}')

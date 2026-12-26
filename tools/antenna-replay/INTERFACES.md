@@ -81,6 +81,7 @@ One command that tunes the TV through its Guide and records. It runs in the fore
 - `--channel` can come from `ANTENNA_PLANNED_CHANNEL` instead. It is written to `status.json` as `planned_channel`.
 - `--minutes` counts from the command's start, 1 to 480. Allow about a minute for tuning.
 - Send SIGTERM to stop it cleanly. It ends with code 7 and keeps the files.
+- `--job <id>` lets `jobs/<id>.control.json` move the end or stop it while it runs.
 - One recording at a time: it holds `recorder.lock` in the library folder, and also refuses if another recording's `status.json` is fresh.
 
 | Exit code | Meaning |
@@ -105,15 +106,17 @@ Tested: this command against an imitation Guide, every exit code except 1 (`rehe
 
 This presses Select on whatever is highlighted on the TV. From Python:
 
-    folder = capture.record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None, planned_channel=None)
+    folder = capture.record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None, planned_channel=None, job=None, follow=True)
 
 `stop` is a `threading.Event`. `report(state, path, status)` is called about once a second and must return quickly. The exit code is 0 for `Timer ended` and 1 otherwise.
 
 Settings, all from the environment: `ANTENNA_TV`, `ANTENNA_SERIAL`, `ANTENNA_USB` (optional), `ANTENNA_LIBRARY`, `ANTENNA_RESERVE_GIB` (15). Never commit their values.
 
-There is no way yet to extend a running recording from another process.
+With `job='<id>'` (or `--job` on `record_channel.py`) a running recording follows that job's control file, see Jobs. `follow=False` turns off channel-change parts.
 
-## Jobs (planned)
+## Jobs (control file works, job files planned)
+
+Works now, rehearsed with the stand-in only: the control file, and `job`, `planned_end` and `reason` in `status.json`. Planned: the recorder picking up `jobs/<id>.json` by itself, `Waiting` and `Refused`. Until then the scheduler reads the job files and starts `record_channel.py --job <id>`.
 
 A job is one planned recording. It keeps going through channel changes. To request one, write `jobs/<id>.json` in the library folder: write a temporary file first, then rename it.
 
@@ -134,7 +137,7 @@ A job is one planned recording. It keeps going through channel changes. To reque
 - If someone is using the TV at the start, the job doesn't take it over. It is refused, with a `reason`.
 - Two jobs must not overlap. The later one is refused.
 
-To change a running job, write `jobs/<id>.control.json` the same way. The recorder checks it every few seconds, and the last write wins:
+To change a running job, write `jobs/<id>.control.json` the same way. The recorder checks it every 5 seconds, and the last write wins. The end can move to at most 12 hours after the start:
 
 ```json
 {"end": "2027-01-04T23:15:00-06:00", "stop": false, "by": "overtime", "reason": "still on air"}
@@ -150,9 +153,11 @@ A job writes one ordinary recording folder, with everything described above. `st
 | `planned_end` | Current planned end, with offset. Changes when the job is extended. |
 | `reason` | Why a job was refused or ended early, or `null` |
 
-`state` also gains `Waiting` (before the start), `Paused, not antenna` and `Refused` (someone was using the TV, or it overlapped another job).
+`state` also gains `Paused, not antenna` and `Paused, no signal` (work now), and `Waiting` (before the start) and `Refused` (someone was using the TV, or it overlapped another job).
 
-## Channel changes (planned)
+## Channel changes (works in rehearsal, not yet tested on the real TV)
+
+Rehearsed byte for byte with `rehearsal/rehearse_changes.py`: one change, two changes, a change while the rewind files are being overwritten, and leaving for an app and coming back.
 
 When the TV's channel changes, the recorder keeps recording whatever the TV shows, until the planned end. It never tunes back. Each change starts a new part file in the same folder:
 
@@ -175,9 +180,11 @@ When the TV's channel changes, the recorder keeps recording whatever the TV show
 | `bytes` | That part's size at this moment, 0 for a new part |
 | `channel` | Channel number as text, or `null` when unknown. Never guessed. |
 | `station` | Station name, or `null` when unknown. Never guessed. |
-| `source` | `"not_antenna"` while the TV shows an app or HDMI. Otherwise missing. |
+| `source` | On pause lines only: `"not_antenna"` while the TV shows an app or HDMI or is off, `"no_signal"` while it is on the antenna without data. |
 
 - For a raw part `Recording-N.ts`, the playable file is `Replay-N.ts`.
+- The recording carries no station table, so for now only the starting channel has a number (the planned one). Every later `channel`, and every `station`, is `null`.
+- If the same channel comes back after a pause, a line names the current part again, with its size at that moment in `bytes`.
 - A part ends where the next line begins. A few seconds between parts are always lost.
 - The start of a new part can be lost for longer if the TV's first rewind file is missed. `at` is the time of the part's first saved data, not of the button press.
 - No `channels.jsonl` means an older recording: one part, channel unknown.
@@ -205,4 +212,4 @@ Times are seconds from the start of that part's replay file, not its raw timesta
 
 ## Rehearsing without a TV
 
-`rehearsal/rehearse.py` runs the real recorder on Linux against a stand-in for the TV, including the overwrite of the rewind files.
+`rehearsal/rehearse.py` runs the real recorder on Linux against a stand-in for the TV, including the overwrite of the rewind files. `rehearsal/rehearse_changes.py CASE PORT` does the same for channel changes and a moved end.
