@@ -15,6 +15,8 @@ Settings (environment):
   ANTENNA_EARLY_MIN   minutes to start before tip-off (5).
   ANTENNA_LENGTH_MIN  minutes to keep recording after tip-off (165).
 
+A game marked unconfirmed is not recorded unless overrides.json gives it a channel.
+
 overrides.json: {"skip": ["<game id>"], "channel": {"<game id>": "29.1"}}
 """
 import datetime as dt, json, os, shlex, subprocess, sys, time, urllib.request
@@ -25,6 +27,8 @@ ROOT = Path(__file__).resolve().parent
 FEED = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/dal/schedule'
 # Dallas over-the-air channels. A national broadcaster wins over the local one.
 CHANNELS = (('NBC', '5.1'), ('ABC', '8.1'), ('KFAA-TV', '29.1'))
+# A KFAA game also listed on one of these is often exclusive to it, so KFAA is not confirmed.
+EXCLUSIVE = {'ESPN', 'Prime Video', 'NBCSN', 'Peacock'}
 STATE = Path(os.getenv('ANTENNA_STATE') or ROOT / 'schedule-state')
 LIBRARY = Path(os.getenv('ANTENNA_LIBRARY') or ROOT / 'Recordings')
 EARLY = dt.timedelta(minutes=int(os.getenv('ANTENNA_EARLY_MIN', '5')))
@@ -68,7 +72,10 @@ def parse(feed):
         stations = {b['media']['shortName'] for b in match.get('broadcasts', [])}
         station, channel = next((c for c in CHANNELS if c[0] in stations), (None, None))
         start = dt.datetime.fromisoformat(event['date'].replace('Z', '+00:00')).astimezone(CENTRAL)
-        games.append(dict(id=str(event['id']), start=start.isoformat(),
+        unconfirmed = station == 'KFAA-TV' and bool(stations & EXCLUSIVE)
+        if unconfirmed:
+            channel = None
+        games.append(dict(unconfirmed=unconfirmed, id=str(event['id']), start=start.isoformat(),
                           title=f"Game {team['away']} at {team['home']}", station=station, channel=channel))
     return games
 
@@ -230,6 +237,10 @@ def show():
         when = dt.datetime.fromisoformat(game['start']).astimezone(CENTRAL)
         print(f"{when:%a %b %d %I:%M %p}  {game['channel']:>4}  {game['title']}  [{game['id']}]")
     print(f'{len(upcoming)} games on antenna (times are Central)')
+    for game in read('schedule.json', []):
+        if game.get('unconfirmed') and window(game)[1] > now() and game['id'] not in [g['id'] for g in upcoming]:
+            when = dt.datetime.fromisoformat(game['start']).astimezone(CENTRAL)
+            print(f"Unconfirmed, not recorded: {when:%a %b %d %I:%M %p}  {game['title']}  [{game['id']}]")
 
 
 if __name__ == '__main__':

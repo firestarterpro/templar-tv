@@ -50,6 +50,11 @@ class ScheduleTest(unittest.TestCase):
         schedule.write('overrides.json', dict(skip=['1'], channel={'3': '29.1'}))
         self.assertEqual([g['id'] for g in schedule.games()], ['2', '3'])
 
+    def test_shared_national_game_is_unconfirmed(self):
+        games = schedule.parse(dict(events=[event('1', self.started, ['ESPN', 'KFAA-TV']),
+                                            event('2', self.started, ['NBA TV', 'KFAA-TV'])]))
+        self.assertEqual([(g['channel'], g['unconfirmed']) for g in games], [(None, True), ('29.1', False)])
+
     def test_records_once_then_files(self):
         schedule.write('schedule.json', schedule.parse(dict(events=[event('1', self.started, ['KFAA-TV'])])))
         with self.command('Timer ended'):
