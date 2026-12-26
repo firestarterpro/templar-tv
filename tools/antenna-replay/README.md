@@ -64,4 +64,8 @@ Run after a recording finishes. It never cuts the recording.
 
     python commercials.py "Recordings/<folder>/Replay.ts"
 
-It writes `marks/commercials-1.json` and `Replay.edl`, and keeps one small copy of each distinct commercial with an air log in `Recordings/commercials/`. It needs only Python and FFmpeg. Tried on 2026-12-26 on two real recordings: every break was found, about 7 to 8 percent of program time was also marked, and telling single commercials apart is rougher than finding breaks. See the notes at the top of the file.
+To mark breaks while a game is still recording, start it beside the recorder. It reads key pictures only, updates the marks every minute, and does the full pass when the recording ends.
+
+    python commercials.py "Recordings/<folder>/Replay.ts" --follow
+
+It writes `marks/commercials-1.json`, `Replay.edl` and `Replay.commercials.srt` (also beside the linked copy under `ANTENNA_ARCHIVE`, which is how the TV gets them), and keeps one small copy of each distinct commercial with an air log in `Recordings/commercials/`. It needs only Python and FFmpeg. Tried on 2026-12-26 on two real recordings: every break was found, about 7 to 8 percent of program time was also marked, and telling single commercials apart is rougher than finding breaks. See the notes at the top of the file.

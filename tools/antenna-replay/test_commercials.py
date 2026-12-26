@@ -1,5 +1,5 @@
 """python -m unittest test_commercials  (needs ffmpeg; makes its own synthetic clips)"""
-import json, random, sqlite3, subprocess as sp, tempfile, unittest
+import json, os, random, sqlite3, subprocess as sp, tempfile, unittest
 from pathlib import Path
 import commercials as c
 
@@ -83,6 +83,20 @@ class Recording(unittest.TestCase):
             self.assertEqual(len(list((tmp / 'lib' / 'clips').glob('*.mp4'))), 2)
             self.assertEqual(len(video.with_suffix('.edl').read_text().splitlines()), 2)
             self.assertEqual(len(json.loads((folder / 'marks' / 'commercials-1.json').read_text())['marks']), 2)
+            self.assertEqual((folder / 'Replay.commercials.srt').read_text().count('-->'), 3)
+
+            # while recording: a linked copy elsewhere gets the marks as they appear
+            (tmp / 'Games').mkdir()
+            os.link(video, tmp / 'Games' / 'linked.ts')
+            (folder / 'status.json').write_text('{"start": "2026-12-26T19:00:00", "state": "Recording"}')
+            c.follow(video, tmp / 'Games', every=0, patience=0)
+            live = json.loads((folder / 'marks' / 'commercials-1.json').read_text())
+            self.assertFalse(live['complete'])
+            self.assertEqual(len(live['marks']), 2)
+            for mark, (x, y) in zip(live['marks'], [(40, 85), (125, 170)]):
+                self.assertLess(abs(mark['start'] - x), 4)
+                self.assertTrue(y - 8 < mark['end'] < y + 1, mark)
+            self.assertEqual((tmp / 'Games' / 'linked.commercials.srt').read_text().count('-->'), 3)
 
 
 if __name__ == '__main__':

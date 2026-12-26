@@ -1,6 +1,7 @@
 """Find commercial breaks in a recording, write skip markers and log each distinct commercial.
 
     python commercials.py "<video>" [--library RECORDINGS_DIR] [--channel 29.1]
+    python commercials.py "<video>" --follow        while it is still recording
 
 Needs only Python and ffmpeg. The video is read, never changed or cut.
 
@@ -8,6 +9,7 @@ Writes (see INTERFACES.md):
   marks/commercials-N.json   every break found in part N, unsure ones with low confidence
                              (<name>.commercials.json for a video outside a recording folder)
   <name>.edl                 one "start end 3" line per sure break (3 = commercial)
+  <name>.commercials.srt     the same breaks as subtitle lines, which Jellyfin can hand to the TV
 In <library>/commercials:
   commercials.db             each distinct commercial and every time it aired
   clips/ad-000001.mp4        one small copy per distinct commercial
@@ -18,7 +20,7 @@ is pulled in a few seconds, because skipping program is worse than showing a bit
 Single commercials inside a break are told apart by silent picture cuts spaced 15, 30 s
 and so on.
 """
-import argparse, collections, datetime as dt, json, os, re, sqlite3, subprocess as sp, sys, tempfile
+import argparse, collections, datetime as dt, json, os, re, sqlite3, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 
 FLAGS = getattr(sp, 'CREATE_NO_WINDOW', 0)
@@ -45,11 +47,8 @@ BITS = GW * GH
 
 def scan(video):
     """One decode pass: black and silent stretches, 4 hashes and 1 set of edges per second."""
-    across, down = '0 0 0 -1 0 1 0 0 0', '0 -1 0 0 0 0 0 1 0'
     graph = (f'[0:v:0]scale={GW}:{GH},blackdetect=d=0.05:pix_th=0.10,split[a][b];'
-             f'[a]fps={FPS},scale={W}:{H},format=gray[h];'
-             f"[b]fps=1,format=gray,split[x][y];[x]convolution=0m='{across}':0bias=128[gx];"
-             f"[y]convolution=0m='{down}':0bias=128[gy];[gx][gy]vstack[g]")
+             f'[a]fps={FPS},scale={W}:{H},format=gray[h];' + graphic_graph('[b]'))
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as log:
         planes = Path(tmp) / 'edges'
         cmd = ['ffmpeg', '-nostdin', '-nostats', '-hide_banner', '-v', 'info', '-i', str(video),
@@ -72,6 +71,25 @@ def scan(video):
     ends = [float(x) for x in re.findall(r'silence_end: (-?[\d.]+)', text)]
     ends += [len(hashes) / FPS] * (len(starts) - len(ends))
     return black, list(zip(starts, ends)), hashes, edges
+
+
+def graphic_graph(source):
+    """ffmpeg filters that turn pictures into the two edge planes, one per second."""
+    across, down = '0 0 0 -1 0 1 0 0 0', '0 -1 0 0 0 0 0 1 0'
+    return (f"{source}fps=1,format=gray,split[x][y];[x]convolution=0m='{across}':0bias=128[gx];"
+            f"[y]convolution=0m='{down}':0bias=128[gy];[gx][gy]vstack[g]")
+
+
+def quick_edges(video, at):
+    """Edges from second `at` to the end, decoding key pictures only: light enough while recording."""
+    cmd = ['ffmpeg', '-nostdin', '-v', 'quiet', '-skip_frame', 'nokey', '-ss', str(at), '-i', str(video),
+           '-filter_complex', graphic_graph(f'[0:v:0]scale={GW}:{GH},'), '-map', '[g]',
+           '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1']
+    edges = []
+    with sp.Popen(cmd, stdout=sp.PIPE, creationflags=FLAGS) as proc:
+        while len(both := proc.stdout.read(BITS * 2)) == BITS * 2:
+            edges.append(edge_bits(both))
+    return edges
 
 
 def edge_bits(both, margin=4):
@@ -382,7 +400,70 @@ def about(video):
                 complete=not str(status.get('state', '')).startswith(('Starting', 'Recording')))
 
 
-def process(video, library, channel=None):
+def published(video, folder):
+    """Other names of this same file under folder (live_publish.py links the recording there)."""
+    if not folder:
+        return []
+    me = video.stat()
+    return [p for p in Path(folder).rglob('*.ts')
+            if p.resolve() != video and (p.stat().st_dev, p.stat().st_ino) == (me.st_dev, me.st_ino)]
+
+
+def clock(seconds):
+    ms = round(seconds * 1000)
+    return f'{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}'
+
+
+def replace_text(path, text):
+    """A reader never sees half a file."""
+    tmp = path.with_name(path.name + '.tmp')
+    tmp.write_text(text, encoding='utf8')
+    tmp.replace(path)
+
+
+def write_marks(video, info, breaks, complete, sidecar=None):
+    sure = [br for br in breaks if br['confidence'] >= 0.5]
+    marks = [dict(start=br['start'], end=br['end'], confidence=br['confidence'], id=None,
+                  ads=br.get('ids', [])) for br in breaks]
+    body = dict(version=1, source=video.name, tool=VERSION, complete=complete, marks=marks)
+    if info['recorder']:
+        out = video.parent / 'marks' / f"commercials-{info['part']}.json"
+    else:
+        out = video.with_suffix('.commercials.json')
+    out.parent.mkdir(exist_ok=True)
+    replace_text(out, json.dumps(body, indent=2))
+    edl = ''.join(f"{br['start']:.2f}\t{br['end']:.2f}\t3\n" for br in sure)
+    # Jellyfin serves a subtitle file beside a video, so the TV can ask for the marks that way.
+    # The last line is never reached: it keeps the file from being empty before the first break.
+    spans = [(br['start'], br['end']) for br in sure] + [(359998, 359999)]
+    srt = ''.join(f'{i}\n{clock(a)} --> {clock(b)}\nCommercial break\n\n' for i, (a, b) in enumerate(spans, 1))
+    for name in [video] + published(video, sidecar):
+        replace_text(name.with_suffix('.edl'), edl)
+        replace_text(name.with_name(name.stem + '.commercials.srt'), srt)
+    return out
+
+
+def follow(video, sidecar=None, every=60, patience=600):
+    """Mark breaks while the recording grows. Stops when it ends, or stops growing for `patience` seconds."""
+    video = Path(video).resolve()
+    edges, size, grown = [], -1, time.monotonic()
+    while True:
+        info = about(video)
+        now = video.stat().st_size if video.exists() else 0
+        if now != size:
+            size, grown = now, time.monotonic()
+        done = now > 0 and info['complete'] or time.monotonic() - grown > patience
+        if now:
+            new = quick_edges(video, len(edges))
+            # the newest seconds are still being written: read them again next time
+            edges += new if done else new[:-2]
+            write_marks(video, info, find_breaks(graphic_shown(edges), []), False, sidecar)
+        if done:
+            return
+        time.sleep(every)
+
+
+def process(video, library, channel=None, sidecar=None):
     video = Path(video).resolve()
     info = about(video)
     recording, start = info['recording'], info['start']
@@ -409,17 +490,7 @@ def process(video, library, channel=None):
                 new += fresh
                 logged += 1
     catalog.db.close()
-    marks = [dict(start=br['start'], end=br['end'], confidence=br['confidence'], id=None,
-                  ads=br['ids']) for br in breaks]
-    body = dict(version=1, source=video.name, tool=VERSION, complete=info['complete'], marks=marks)
-    if info['recorder']:
-        out = video.parent / 'marks' / f"commercials-{info['part']}.json"
-    else:
-        out = video.with_suffix('.commercials.json')
-    out.parent.mkdir(exist_ok=True)
-    out.write_text(json.dumps(body, indent=2), encoding='utf8')
-    video.with_suffix('.edl').write_text(
-        ''.join(f"{br['start']:.2f}\t{br['end']:.2f}\t3\n" for br in breaks if br['confidence'] >= 0.5), encoding='utf8')
+    out = write_marks(video, info, breaks, info['complete'], sidecar)
     return dict(recording=recording, channel=channel, breaks=breaks, airings=logged, new_commercials=new, marks=out)
 
 
@@ -429,10 +500,18 @@ if __name__ == '__main__':
     p.add_argument('--library', default=os.getenv('ANTENNA_LIBRARY') or Path(__file__).resolve().parent / 'Recordings',
                    help='recording library; the commercial log goes in its commercials folder')
     p.add_argument('--channel')
+    p.add_argument('--follow', action='store_true',
+                   help='mark breaks while the recording grows, then do the full pass when it ends')
+    p.add_argument('--published', default=os.getenv('ANTENNA_ARCHIVE'),
+                   help='folder holding a linked copy of the recording, which gets the marks too')
     a = p.parse_args()
     if hasattr(os, 'nice'):
         os.nice(10)
-    r = process(a.video, Path(a.library) / 'commercials', a.channel)
+    if a.follow:
+        while not Path(a.video).exists():
+            time.sleep(5)
+        follow(a.video, a.published)
+    r = process(a.video, Path(a.library) / 'commercials', a.channel, a.published)
     sure = [b for b in r['breaks'] if b['confidence'] >= 0.5]
     print(f"{len(sure)} breaks marked ({sum(b['end'] - b['start'] for b in sure) / 60:.1f} min), "
           f"{len(r['breaks']) - len(sure)} unsure, {r['airings']} airings, {r['new_commercials']} new commercials")
