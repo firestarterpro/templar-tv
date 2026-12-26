@@ -1,28 +1,34 @@
 """Record the TV's timeshift files in small retried pieces. Runs on Windows and Linux.
 
 Settings (environment): ANTENNA_TV, ANTENNA_SERIAL, ANTENNA_USB as in recorder.py, and
-ANTENNA_LIBRARY (output folder), ANTENNA_HOLDERS (3), ANTENNA_READ_TIMEOUT (12 s),
+ANTENNA_LIBRARY (output folder), ANTENNA_HOLDERS (5), ANTENNA_READ_TIMEOUT (12 s),
 ANTENNA_IDLE_LIMIT (90 s without new data), ANTENNA_ROLL_MIB (512, when to prepare the next file),
 ANTENNA_SETTLE (10 s the first file must survive before the key is sent).
 
 The TV removes each file's name 12 to 25 ms after creating it, too short to catch reliably.
 So the empty file is created here first and held open; the TV then writes into that same file.
+
+The buffer uses 80% of the drive's free space, then loops over the same files. From then on the
+TV's log gives the write position, and reading stays ANTENNA_MARGIN bytes (32 MiB) behind it, because the
+log runs about 2 MB ahead of the data. The distance doubles if old footage is ever seen. Each loop needs one more holder per file.
 """
 import argparse, datetime as dt, json, os, re, shutil, subprocess as sp, sys, threading, time
 from pathlib import Path
 import recorder
 from recorder import FLAGS, RESERVE, cmd, remote
 from replay import remux
-from holder import Holder, Stalled
-from overtime import ending_for
+from holder import Head, Holder, Stalled
 
 LIBRARY = Path(os.getenv('ANTENNA_LIBRARY') or recorder.LIB)
-HOLDERS = int(os.getenv('ANTENNA_HOLDERS', '3'))
+HOLDERS = int(os.getenv('ANTENNA_HOLDERS', '5'))
 READ_TIMEOUT = float(os.getenv('ANTENNA_READ_TIMEOUT', '12'))
 IDLE_LIMIT = float(os.getenv('ANTENNA_IDLE_LIMIT', '90'))
 ROLL = int(os.getenv('ANTENNA_ROLL_MIB', '512')) * 1024 ** 2
 SETTLE = float(os.getenv('ANTENNA_SETTLE', '10'))
 PIECE = 32 * 65536
+SUB = int(os.getenv('ANTENNA_SUB', str(1024 ** 3)))
+MARGIN = int(os.getenv('ANTENNA_MARGIN', str(32 * 1024 ** 2)))
+LOG_TAG = os.getenv('ANTENNA_LOG_TAG', 'AM_DEBUG')
 LOST = (Stalled, ConnectionError, OSError)
 DIAGNOSE = r"""date +%T; grep -i ':15B3 ' /proc/net/tcp /proc/net/tcp6; grep wlan0 /proc/net/wireless; grep MemAvail /proc/meminfo
 for p in /proc/[0-9]*; do n=$(cat $p/cmdline 2>/dev/null | tr '\0' ' '); case "$n" in toybox*|cat*|dd*|*'while read op'*) echo "${p#/proc/} ${n:0:30} $(cat $p/wchan 2>/dev/null) $(grep State $p/status)";; esac; done"""
@@ -115,9 +121,10 @@ def keep_awake(on):
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
 
 
-def record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None, stop_by=None, extend=True):
+def record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None):
     """Press Select (or key) once the first file is held. join=N waits for file N and sends no key by itself."""
     stop = stop or threading.Event()
+    recorder.find_usb()
     if join is None:
         recorder.check()
         key = key or 23
@@ -127,9 +134,8 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
     folder = LIBRARY / (dt.datetime.now().strftime('%Y-%m-%d %H-%M-%S') + ' ' + name)
     folder.mkdir(parents=True)
     target, lock = folder / 'Recording.ts', threading.Lock()
-    ending = ending_for(name, seconds, stop_by, extend)  # real games may run past seconds, see overtime.py
-    status = dict(title=name, start=dt.datetime.now().isoformat(timespec='seconds'), requested_seconds=ending.planned,
-                  stalls=0, gaps=0, files=0)
+    status = dict(title=name, start=dt.datetime.now().isoformat(timespec='seconds'), requested_seconds=seconds,
+                  stalls=0, gaps=0, files=0, loops=0, stale_pages=0)
 
     def note(text, log='checkpoint.txt'):
         with lock:
@@ -172,6 +178,7 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
     keep_awake(True)
     index = join or 0
     team, following, holder = Team(index, note), None, None
+    teams, head = {index: team}, Head(recorder.TV, LOG_TAG)
     out = target.open('wb', buffering=0)
     mux = threading.Thread(target=make_replay, daemon=True)
     mux.start()
@@ -195,10 +202,13 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
             note('The prepared file was removed. Preparing it again')
             team.close()
             team, made = Team(index, note), time.monotonic()
+            teams[index] = team
         if key:
             remote(f'input keyevent {key}')
         started = last = shown = tried = time.monotonic()
         position, lost, status['files'] = 0, None, 1
+        lap, size, base = 1, 0, 0      # loop number, loop length, where this file starts in the loop
+        begins, tails, old, margin = {index: 0}, {}, None, MARGIN
 
         def write(d):
             nonlocal total, position
@@ -207,14 +217,45 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
             total += len(d)
             position += len(d)
 
-        def drain(h):
+        def drain(h, put=None):
             for block in (4096, 64, 1):
                 while (d := h.read(block, 128, READ_TIMEOUT)):
+                    (put or write)(d)
+
+        def exactly(h, n):
+            for block in (65536, 4096, 64, 1):
+                while n >= block:
+                    d = h.read(block, min(32, n // block), READ_TIMEOUT)
+                    if not d:
+                        raise Stalled(f'{n} bytes missing at the end of the loop')
                     write(d)
+                    n -= len(d)
+
+        def check_stale(d):
+            # Pages identical to the previous loop would be old footage.
+            nonlocal margin
+            with target.open('rb') as f:
+                f.seek(old + position)
+                was = f.read(len(d))
+            stale = sum(d[i:i + 4096] == was[i:i + 4096] and d.count(b'\0', i, i + 4096) < 4096
+                        for i in range(0, len(was) - 4095, 4096))
+            if stale:
+                status['stale_pages'] += stale
+                margin = min(margin * 2, MARGIN * 4)
+                note(f'OLD FOOTAGE: {stale} pages of file {index} at {position}. Staying {margin} bytes behind')
+
+        def enter(n):
+            # Move to file n of a later loop, using a holder that has not read it yet.
+            nonlocal index, position, last, old, team
+            old, index, position, last = begins.get(n), n, 0, time.monotonic()
+            begins[n], team = total, teams[n]
+            status['files'] += 1
 
         while True:
             now = time.monotonic()
-            if stop.is_set() or ending.due(now - started):
+            # In the loop the copy runs behind the broadcast, so the last part needs extra time.
+            behind = margin * (now - started) / total if lap > 1 else 0
+            if stop.is_set() or now - started >= seconds + behind:
                 state = 'Stopped by user' if stop.is_set() else 'Timer ended' if total else 'Missed startup, no data'
                 break
             if shutil.disk_usage(folder).free < RESERVE:
@@ -239,9 +280,45 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
                     lost = now
                     status['gaps'] += 1
                     note(f'GAP: no holder left for file {index} at {position}. Waiting for the next file')
-            if holder:
+            pieces = 32
+            if lap > 1:
+                # Bytes that are certainly new: up to the end of this file and behind the TV's writing.
+                written = (head.laps * size + (head.end or 0)) - (lap - 1) * size - base
+                last_file = size - base < SUB
+                goal = size - base if last_file else SUB
+                pieces = max(0, min(PIECE, goal - position, written - margin - position)) // 65536
+                if holder and goal - position < 65536 and written >= goal + margin:
+                    try:
+                        if last_file:
+                            exactly(holder, goal - position)
+                        else:
+                            rest = bytearray()
+                            drain(holder, rest.extend)
+                            was, keep = tails.get(index, b''), len(rest)
+                            if len(rest) == len(was):
+                                keep = next((i + 1 for i in range(len(rest) - 1, -1, -1) if rest[i] != was[i]), 0)
+                                keep = min(len(rest), -(-keep // 256) * 256)
+                            tails[index] = bytes(rest)
+                            write(rest[:keep])
+                    except LOST as e:
+                        status['stalls'] += 1
+                        note(f'STALL {status["stalls"]} at the end of file {index}, loop {lap}: {e}')
+                        holder.close()
+                        holder = None
+                        continue
+                    note(f'File {index} finished at {position}, loop {lap}')
+                    holder.close()
+                    holder = None
+                    if last_file:
+                        lap, base, n = lap + 1, 0, 0
+                        status['loops'] = lap - 1
+                    else:
+                        base, n = base + position, index + 1
+                    enter(n)
+                    continue
+            if holder and pieces:
                 try:
-                    data = holder.read(timeout=READ_TIMEOUT)
+                    data = holder.read(count=pieces, timeout=READ_TIMEOUT)
                 except LOST as e:
                     status['stalls'] += 1
                     note(f'STALL {status["stalls"]} file {index} at {position}: {e}')
@@ -252,7 +329,10 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
             if data:
                 if not total:
                     started = now
+                    head.reset()
                     note('First data')
+                if old is not None:
+                    check_stale(data)
                 write(data)
                 last = now
             elif not total:
@@ -261,21 +341,47 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
                     break
                 stop.wait(.5)
                 continue
-            if (position >= ROLL or lost) and not following:
-                following = Team(index + 1, note)
+            if lap == 1 and (position >= ROLL or lost) and not following:
+                following = teams[index + 1] = Team(index + 1, note)
+            if lap > 1 and not pieces and time.monotonic() - head.seen < 30:
+                last = now     # waiting on purpose, the TV is still writing
             idle = now - last
             fresh = None
             if following and following.ready and (lost or not data and idle >= 5):
                 fresh = following.take()
                 try:
-                    head = fresh.read(timeout=READ_TIMEOUT)
+                    opening = fresh.read(timeout=READ_TIMEOUT)
                 except LOST as e:
                     note(f'File {index + 1} holder failed: {e}')
                     fresh.close()
                     continue
-                if not head:
+                if not opening:
                     following.ready.append(fresh)
                     fresh = None
+            # The TV may finish a short last file and loop while this one is still being closed,
+            # so an unread next file always comes first.
+            # The TV only logs its position once it loops, so a first position far behind ours means loop 2.
+            if lap == 1 and not head.laps and head.end is not None and head.end < total - min(SUB // 16, total // 4):
+                head.laps = 1
+            if not fresh and lap == 1 and holder and not data and idle >= 5 and head.laps and 0 in begins:
+                try:
+                    drain(holder)
+                except LOST as e:
+                    status['stalls'] += 1
+                    note(f'STALL {status["stalls"]} before the loop at {position}: {e}')
+                    holder.close()
+                    holder = None
+                    continue
+                note(f'File {index} finished at {position}. The TV now loops over {total} bytes')
+                holder.close()
+                holder, size, lap, base, status['loops'] = None, total, 2, 0, 1
+                if following:
+                    following.close()
+                    following.tidy()
+                    teams.pop(index + 1)
+                    following = None
+                enter(0)
+                continue
             if fresh:
                 if holder:
                     try:
@@ -295,22 +401,28 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
                     if holder:
                         holder.close()
                 note(f'File {index} finished at {position}')
-                team.close()
+                with target.open('rb') as f:
+                    f.seek(begins[index] + SUB)
+                    tails[index] = f.read(max(0, position - SUB))
+                begins[index + 1] = total
                 team, following, holder, lost = following, None, fresh, None
                 index, position, last = index + 1, 0, time.monotonic()
-                write(head)
+                write(opening)
                 status['files'] += 1
                 continue
             if lost and now - lost > 45 * 60 or not lost and idle > IDLE_LIMIT:
                 state = 'Interrupted, source ended'
                 break
-            if not lost and idle > 20 and now - tried > 20 and team.ready:
+            if not lost and pieces and idle > 20 and now - tried > 20 and team.ready:
                 tried = now
                 note(f'No new data for {idle:.0f}s at {position}. Trying a spare')
                 threading.Thread(target=diagnose, daemon=True).start()
                 holder.close()
                 holder = None
                 continue
+            if lap > 1 and lost:
+                state = 'Interrupted, no holder left in the loop'
+                break
             if len(data) < PIECE:
                 stop.wait(1)
         return folder
@@ -319,17 +431,17 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
         out.close()
         if holder:
             holder.close()
-        for t in (team, following):
-            if t:
-                t.close()
-                t.tidy()
+        head.stopped = True
+        for t in {id(t): t for t in (*teams.values(), team, following) if t}.values():
+            t.close()
+            t.tidy()
         mux.join(60)
         try:
             status['playable_seconds'] = round(float(cmd(['ffprobe', '-v', 'quiet', '-show_entries', 'format=duration',
                                                           '-of', 'csv=p=0', str(folder / 'Replay.ts')], 60)), 1)
         except Exception:
             pass
-        if status['gaps'] or sync.blank or sync.breaks:
+        if status['gaps'] or status['stale_pages'] or sync.blank or sync.breaks:
             state += ' | Possible gap in replay'
         note(state)
         update(state)
@@ -343,9 +455,6 @@ if __name__ == '__main__':
     how.add_argument('--join', type=int, metavar='N', help='wait for file N, send no key')
     p.add_argument('--minutes', type=int, default=20)
     p.add_argument('--title', default='Antenna')
-    p.add_argument('--stop-by', type=lambda v: dt.datetime.fromisoformat(v).timestamp(), metavar='TIME',
-                   help='end by this ISO time, for the next recording; include the UTC offset')
-    p.add_argument('--no-overtime', action='store_true', help='keep a game to exactly --minutes')
     a = p.parse_args()
     if not 1 <= a.minutes <= 480:
         p.error('Choose 1 to 480 minutes')
@@ -355,8 +464,7 @@ if __name__ == '__main__':
         if state != seen[1] or time.monotonic() - seen[0] > 300:
             seen[:] = [time.monotonic(), state]
             print(dt.datetime.now().strftime('%H:%M:%S'), state, d['elapsed'], 's', d['bytes'], 'bytes, stalls', d['stalls'], 'gaps', d['gaps'], flush=True)
-    folder = record(a.title, a.minutes * 60, report=progress, join=a.join, start_timeout=30 if a.join is None else 2700,
-                    stop_by=a.stop_by, extend=not a.no_overtime)
+    folder = record(a.title, a.minutes * 60, report=progress, join=a.join, start_timeout=30 if a.join is None else 2700)
     result = json.loads((folder / 'status.json').read_text(encoding='utf8'))
     print(json.dumps(result), flush=True)
     sys.exit(0 if result['state'].startswith('Timer ended') else 1)

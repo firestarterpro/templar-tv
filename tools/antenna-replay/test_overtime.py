@@ -1,63 +1,90 @@
 """python -m unittest test_overtime (run from this folder)."""
-import unittest
+import json, tempfile, unittest
+import datetime as dt
+from pathlib import Path
 import overtime as o
 
+START = dt.datetime.fromisoformat('2027-01-04T19:00:00-06:00')
 P = o.FLOOR
 
 
-def run(states, planned=P, **kw):
-    """Seconds at which the recording ends. states(elapsed) is what the scoreboard says."""
-    now = [0]
-    e = o.Ending(planned, (lambda: states(now[0])) if states else None, background=False, **kw)
-    while not e.due(now[0]):
-        now[0] += 5
-    return now[0]
+def iso(seconds):
+    return (START + dt.timedelta(seconds=seconds)).isoformat()
 
 
-class Endings(unittest.TestCase):
+def offset(text):
+    return dt.datetime.fromisoformat(text).timestamp() - START.timestamp()
+
+
+class Jobs(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.lib = Path(tmp.name)
+        (self.lib / 'jobs').mkdir()
+        self.job('a', 0, 3 * 3600)
+
+    def job(self, name, start, end, title='Game Jazz at Pacers'):
+        (self.lib / 'jobs' / f'{name}.json').write_text(json.dumps(
+            dict(id=name, title=title, start=iso(start), end=iso(end))))
+
+    def control(self):
+        p = self.lib / 'jobs' / 'a.control.json'
+        return json.loads(p.read_text()) if p.exists() else None
+
+    def run_job(self, states, end=3 * 3600):
+        """Play a recorder that obeys the control file. Returns when it would stop."""
+        endings, now = {}, 0
+        while now < end:
+            o.tick(self.lib, START.timestamp() + now, endings, lambda teams, start: lambda: states(now))
+            c = self.control()
+            end = offset(c['end']) if c else end
+            now += o.TICK
+        return end
+
     def test_finished_game_keeps_the_floor_length(self):
-        self.assertEqual(run(lambda t: 'over' if t > 9000 else 'live'), P)
+        self.assertEqual(self.run_job(lambda t: 'over' if t > 9000 else 'live'), P)
 
-    def test_long_game_runs_on_then_keeps_a_tail(self):
-        end = run(lambda t: 'over' if t > P + 1200 else 'live')
-        self.assertTrue(P + 1200 + o.TAIL <= end <= P + 1200 + o.TAIL + o.POLL + 5)
+    def test_long_game_runs_on_then_stops(self):
+        end = self.run_job(lambda t: 'over' if t > P + 1200 else 'live')
+        self.assertTrue(P + 1200 + o.TAIL - o.STEP <= end <= P + 1200 + o.TAIL + o.STEP, end)
+        self.assertGreater(end, P + 1200)
 
-    def test_game_ending_just_before_the_floor_gets_its_tail(self):
-        self.assertGreater(run(lambda t: 'over' if t > P - 120 else 'live'), P)
+    def test_game_ending_just_before_the_floor_gets_more(self):
+        self.assertGreater(self.run_job(lambda t: 'over' if t > P - 150 else 'live'), P)
 
     def test_delayed_start_counts_as_still_on(self):
-        self.assertGreater(run(lambda t: 'pre' if t < P + 600 else 'over'), P + 600)
+        self.assertGreater(self.run_job(lambda t: 'pre' if t < P + 1800 else 'over'), P + 1800)
 
     def test_scoreboard_never_readable(self):
-        self.assertEqual(run(lambda t: None), P + o.FALLBACK)
-
-    def test_scoreboard_lost_while_live(self):
-        end = run(lambda t: 'live' if t < P + 1800 else None)
-        self.assertTrue(P + 1800 + o.FALLBACK - o.POLL <= end <= P + 1800 + o.FALLBACK)
+        end = self.run_job(lambda t: None)
+        self.assertTrue(P + o.FALLBACK <= end <= P + o.FALLBACK + o.STEP, end)
 
     def test_hard_cap(self):
-        self.assertEqual(run(lambda t: 'live'), P + o.EXTRA)
+        self.assertEqual(self.run_job(lambda t: 'live'), P + o.EXTRA)
 
-    def test_next_recording_wins(self):
-        now = [0]
-        e = o.Ending(P, lambda: 'live', stop_by=600, clock=lambda: now[0], background=False)
-        self.assertFalse(e.due(0))
-        now[0] = 600
-        self.assertTrue(e.due(600))
+    def test_next_job_wins(self):
+        self.job('b', P + 900, P + 9000, 'Evening News')
+        self.assertEqual(self.run_job(lambda t: 'live'), P + 900 - o.GAP)
 
-    def test_no_game_keeps_its_length(self):
-        self.assertEqual(run(None, planned=300), 300)
+    def test_owner_and_tests_are_left_alone(self):
+        (self.lib / 'jobs' / 'a.control.json').write_text(json.dumps(dict(end=iso(600), stop=True, by='owner')))
+        o.tick(self.lib, START.timestamp() + 60, {}, lambda *a: lambda: 'live')
+        self.assertEqual(self.control()['by'], 'owner')
+        (self.lib / 'jobs' / 'a.control.json').unlink()
+        for title, end in (('Evening News', 3 * 3600), ('Game Jazz at Pacers', 1200)):
+            self.job('a', 0, end, title)
+            o.tick(self.lib, START.timestamp() + 60, {}, lambda *a: lambda: 'live')
+            self.assertIsNone(self.control())
+
+    def test_finished_recording_is_not_touched(self):
+        (self.lib / 'r').mkdir()
+        (self.lib / 'r' / 'status.json').write_text(json.dumps(dict(job='a', state='Stopped by user')))
+        o.tick(self.lib, START.timestamp() + 60, {}, lambda *a: lambda: 'live')
+        self.assertIsNone(self.control())
 
 
-class Titles(unittest.TestCase):
-    def test_only_real_games_are_extended(self):
-        self.assertIsNone(o.ending_for('Game Jazz at Pacers', 1200).check)
-        self.assertIsNone(o.ending_for('Evening News', 3 * 3600).check)
-        self.assertIsNone(o.ending_for('Game Jazz at Pacers', 9000, extend=False).check)
-        e = o.ending_for('Game Jazz at Pacers', 9000)
-        self.assertEqual(e.planned, o.FLOOR)
-        self.assertIsNotNone(e.check)
-
+class Scoreboard(unittest.TestCase):
     def test_state_is_read_for_the_right_game(self):
         def event(a, b, state):
             return {'competitions': [{'competitors': [{'team': {'shortDisplayName': a}}, {'team': {'shortDisplayName': b}}]}],
