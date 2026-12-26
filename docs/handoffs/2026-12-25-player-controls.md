@@ -1,9 +1,9 @@
 # 2026-12-25 New player controls
 
-Last updated: 2026-12-25 17:00 CST
+Last updated: 2026-12-26 00:50 CST
 
 Status: written on `feat/player-controls`, which also holds the Resume question, the Sports tab and the .ts seek fix.
-All 272 unit tests pass and the release build succeeds. **The review is fixed but nothing is installed on a TV. Check there before merging to `main`.**
+All 272 unit tests pass and the release build succeeds. The review is fixed. Installed on the Streamer 2026-12-25 17:20; it opens without a crash and the owner reports all buttons work (2026-12-26). **Resume, sleep and wake, and Dolby slow motion are not confirmed yet.**
 Switch: Settings > Features > "New player controls", on by default. Off brings back the old player.
 
 ## Remote
@@ -54,8 +54,8 @@ the parts that need a real player (queue row, retry, wake from sleep, night mode
 
 ## Next steps, in order
 
-1. The session that has ADB builds `claude/project-thread-lyerfr` (the feature plus these fixes) and installs it over the old version (save the installed APK first, never uninstall).
-2. Check on the TV (list above, plus Next/Previous after sleep and OK on the playing queue row), then merge to `main`.
+1. Finer skip steps (1, 5 and 15 seconds, near frame by frame) for the remote and the tablet, asked for by the owner 2026-12-26.
+2. Confirm Resume and the rest of the list above in normal use.
 
 **Still to decide:** a video marked watched stays watched when it is rewound or watched again, so its new spot is saved but
 never offered. This is the same on `main`.
