@@ -7,7 +7,7 @@ The game list comes from ESPN's public team schedule, so moved games are picked 
 also carries scores: only the fields read in parse() are ever kept, printed or saved.
 
 Settings (environment):
-  ANTENNA_RECORD_CMD  another command in place of record_channel.py, with {channel} {minutes} {title}.
+  ANTENNA_RECORD_CMD  another command in place of record_channel.py, with {channel} {minutes} {title} {job}.
   ANTENNA_TILES       the recorder's learned Guide pictures (same as record_channel.py).
   ANTENNA_TESTED      channels confirmed on the real TV (29.1). Others are warned about.
   ANTENNA_ARCHIVE     required by run. The Sports library folder; games go to Games/ inside it.
@@ -144,11 +144,50 @@ def folders():
     return set(LIBRARY.glob('*/')) if LIBRARY.is_dir() else set()
 
 
+def job_id(game):
+    start = dt.datetime.fromisoformat(game['start']).astimezone(CENTRAL)
+    return f"{start:%Y%m%d-%H%M}-{game['id']}"
+
+
+def control(game):
+    """The job's control file (an overtime extension or a stop), or an empty dict."""
+    try:
+        return json.loads((LIBRARY / 'jobs' / f'{job_id(game)}.control.json').read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError):
+        return {}
+
+
+def end_of(game):
+    """When to stop: the planned end, moved by the control file. Only the owner can shorten it."""
+    end = window(game)[1]
+    change = control(game)
+    try:
+        moved = dt.datetime.fromisoformat(change['end'])
+        return moved if change.get('by') == 'owner' else max(end, moved)
+    except (KeyError, TypeError, ValueError):
+        return end
+
+
+def write_job(game, title, end):
+    """Publish the job for the other tools (see INTERFACES.md)."""
+    folder = LIBRARY / 'jobs'
+    folder.mkdir(parents=True, exist_ok=True)
+    data = dict(id=job_id(game), title=title, channel=game['channel'],
+                start=window(game)[0].astimezone(CENTRAL).isoformat(), end=end.astimezone(CENTRAL).isoformat(),
+                requested_by='scheduler')
+    tmp = folder / f"{data['id']}.tmp"
+    tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
+    tmp.replace(folder / f"{data['id']}.json")
+
+
+ACTIVE = ('Starting', 'Recording', 'Paused')
+
+
 def busy():
     """Another recording (started by hand, say) is writing right now."""
     for folder in folders():
         path = folder / 'status.json'
-        if status_of(folder).get('state', '').startswith(('Starting', 'Recording')) and time.time() - path.stat().st_mtime < 120:
+        if status_of(folder).get('state', '').startswith(ACTIVE) and time.time() - path.stat().st_mtime < 120:
             return True
     return False
 
@@ -159,9 +198,12 @@ def attempt(game, job, end):
     title = game['title'] + (f" part {len(job['parts']) + 1}" if job['parts'] else '')
     custom = os.getenv('ANTENNA_RECORD_CMD')
     template = shlex.split(custom) if custom else [sys.executable, str(ROOT / 'record_channel.py'), '--channel', '{channel}',
-                                                   '--minutes', '{minutes}', '--title', '{title}']
+                                                   '--minutes', '{minutes}', '--title', '{title}',
+                                                   '--job', '{job}']
     # An argument list, never a shell string.
-    command = [a.format(channel=game['channel'], minutes=min(minutes, 480), title=title) for a in template]
+    command = [a.format(channel=game['channel'], minutes=min(minutes, 480), title=title, job=job_id(game))
+               for a in template]
+    write_job(game, title, end)
     before = folders()
     job['running'] = dict(title=title, before=sorted(f.name for f in before))
     save_job(game, job)
@@ -190,7 +232,7 @@ def collect(job):
         status = status_of(folder)
         if not status.get('bytes'):
             continue
-        if status.get('state', '').startswith(('Starting', 'Recording')):
+        if status.get('state', '').startswith(ACTIVE):
             status['state'] = 'Interrupted | Possible gap in replay'
             (folder / 'status.json').write_text(json.dumps(status, indent=2), encoding='utf-8')
         job['parts'].append(folder.name)
@@ -202,24 +244,37 @@ def save_job(game, job):
     write('jobs.json', jobs)
 
 
-def publish(folder):
+def replays(folder):
+    """Replay.ts, then Replay-2.ts and so on: a channel change starts a new part."""
+    found = [p.name for p in (LIBRARY / folder).glob('Replay*.ts')]
+    return sorted(found, key=lambda n: (len(n), n)) or ['Replay.ts']
+
+
+def publish(folder, name):
     import server_save
-    server_save.save(LIBRARY / folder / 'Replay.ts')
+    server_save.save(LIBRARY / folder / name)
 
 
 def file_games():
-    """Copy finished parts into the library once their game window has closed."""
+    """Copy finished recordings into the library once their game is over."""
     for key, job in read('jobs.json', {}).items():
         if not job.get('complete') and now() < dt.datetime.fromisoformat(job['end']):
             continue
         collect(job)
-        for folder in [p for p in job['parts'] if p not in job['filed']]:
+        tries = job.setdefault('tries', {})
+        # Every part is filed: the recorder cannot yet tell which channel a later part is.
+        for item in [f'{folder}/{name}' for folder in job['parts'] for name in replays(folder)]:
+            count, after = tries.get(item, (0, None))
+            if item in job['filed'] or count >= 6 or after and now() < dt.datetime.fromisoformat(after):
+                continue
             try:
-                publish(folder)
-                job['filed'].append(folder)
-                log(f'Filed {folder}')
+                publish(*item.split('/'))
+                job['filed'].append(item)
+                log(f'Filed {item}')
             except Exception as e:
-                log(f'Not filed yet, will retry: {folder} ({type(e).__name__}: {str(e)[:200]})')
+                tries[item] = (count + 1, (now() + dt.timedelta(minutes=10)).isoformat())
+                again = 'will retry' if count < 5 else 'giving up, the local copy is kept'
+                log(f'Not filed, {again}: {item} ({type(e).__name__}: {str(e)[:200]})')
         jobs = read('jobs.json', {})
         jobs[key] = job
         write('jobs.json', jobs)
@@ -228,12 +283,14 @@ def file_games():
 def step():
     """Record the game that is on now, if any. Returns True if the recorder ran."""
     for game in games():
-        start, end = window(game)
+        start, end = window(game)[0], end_of(game)
         if not start <= now() < end - dt.timedelta(minutes=5):
             continue
         job = read('jobs.json', {}).get(game['id']) or dict(title=game['title'], parts=[], filed=[])
         job['end'] = end.isoformat()
         collect(job)
+        if control(game).get('stop'):
+            job['complete'] = True
         if job.get('complete') or busy():
             save_job(game, job)
             return False

@@ -6,7 +6,7 @@ import schedule
 
 FAKE = """import json,sys,datetime as d
 from pathlib import Path
-library,channel,title,state=sys.argv[1:]
+library,channel,title,state=sys.argv[1:5]
 f=Path(library)/(d.datetime.now().strftime('%Y-%m-%d %H-%M-%S')+' '+title)
 f.mkdir(parents=True)
 (f/'status.json').write_text(json.dumps(dict(title=title,state=state,bytes=100)))
@@ -97,6 +97,32 @@ class ScheduleTest(unittest.TestCase):
         with self.command('Stopped by user'):
             self.assertTrue(schedule.step())
             self.assertFalse(schedule.step())
+
+    def test_job_file_extension_and_stop(self):
+        game = schedule.parse(dict(events=[event('1', schedule.now() - dt.timedelta(hours=4), ['KFAA-TV'])]))[0]
+        schedule.write('schedule.json', [game])
+        with self.command('Timer ended'):
+            self.assertFalse(schedule.step())       # past the planned end
+            control = self.library / 'jobs' / f'{schedule.job_id(game)}.control.json'
+            control.parent.mkdir(parents=True)
+            later = (schedule.now() + dt.timedelta(hours=1)).isoformat()
+            control.write_text(json.dumps(dict(end=later, stop=True, by='overtime')))
+            self.assertFalse(schedule.step())       # stopped
+            control.write_text(json.dumps(dict(end=later, stop=False, by='overtime')))
+            schedule.write('jobs.json', {})
+            self.assertTrue(schedule.step())
+        job = json.loads((self.library / 'jobs' / f'{schedule.job_id(game)}.json').read_text())
+        self.assertEqual((job['channel'], job['end'] > game['start']), ('29.1', True))
+
+    def test_every_part_is_filed(self):
+        folder = self.library / 'x'
+        folder.mkdir(parents=True)
+        for name in ('Replay.ts', 'Replay-2.ts'):
+            (folder / name).write_bytes(b'x')
+        schedule.write('jobs.json', {'1': dict(complete=True, parts=['x'], filed=[])})
+        with mock.patch.object(schedule, 'publish') as publish:
+            schedule.file_games()
+        self.assertEqual([c.args for c in publish.call_args_list], [('x', 'Replay.ts'), ('x', 'Replay-2.ts')])
 
     def test_nothing_outside_the_window(self):
         later = schedule.now() + dt.timedelta(hours=2)
