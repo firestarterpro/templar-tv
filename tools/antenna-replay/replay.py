@@ -1,9 +1,9 @@
 import subprocess as sp, threading, time
 from pathlib import Path
 
-def remux(path,done):
+def remux(path,done,name='Replay.ts'):
     # Read independently. A failed player or muxer must never stop the raw archive.
-    dest=path.with_name('Replay.ts')
+    dest=path.with_name(name)
     with (path.parent/'remux.log').open('wb') as log, path.open('rb') as src:
         with sp.Popen(['ffmpeg','-v','fatal','-nostdin','-fflags','+discardcorrupt','-f','mpegts','-i','pipe:0','-map','0:v:0','-map','0:a?','-c','copy','-f','mpegts','-flush_packets','1','-n',str(dest)],stdin=sp.PIPE,stderr=log,creationflags=getattr(sp,'CREATE_NO_WINDOW',0)) as proc:
             try:

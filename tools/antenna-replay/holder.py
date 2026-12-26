@@ -11,6 +11,9 @@ WORKER = r"""while read op a b; do
 case $op in
 O) f=1; n=0; end=$((SECONDS+b)); while [ $SECONDS -le $end ]; do { exec 3<&5; f=0; break; } 5<"$a"; n=$((n+1)); [ $((n%8)) = 0 ] && sleep 0.002; done 2>/dev/null; echo "OPEN $f" >&2;;
 S) toybox dd bs=65536 skip=$a count=0 <&3 >/dev/null 2>&1; toybox dd bs=1 skip=$b count=0 <&3 >/dev/null 2>&1; echo "SKIP" >&2;;
+N) end=$((SECONDS+b)); n=0; while [ $SECONDS -le $end ]; do
+  if [ ! -e "$a" ]; then (set -C; : > "$a") 2>/dev/null; { exec 3<&5; echo "OPEN 0" >&2; continue 2; } 5<"$a"; fi
+  sleep 0.3; n=$((n+1)); [ $((n%30)) = 0 ] && echo "WAIT" >&2; done 2>&2; echo "OPEN 1" >&2;;
 R) toybox dd bs=$a count=$b <&3; echo "END" >&2;;
 esac
 done"""
@@ -50,11 +53,11 @@ class Holder:
         d = (line + '\n').encode()
         self.s.sendall(struct.pack('<BI', 0, len(d)) + d)
 
-    def _wait(self, mark, timeout):
+    def _wait(self, mark, timeout, alive=None):
         out, err, end = bytearray(), '', time.monotonic() + timeout
         try:
             while True:
-                self.s.settimeout(max(.01, end - time.monotonic()))
+                self.s.settimeout(max(.01, min(alive or timeout, end - time.monotonic())))
                 kind, n = struct.unpack('<BI', _recv(self.s, 5))
                 d = _recv(self.s, n)
                 if kind == 1:
@@ -71,6 +74,11 @@ class Holder:
     def open(self, path, seconds):
         self._send(f'O {path} {seconds}')
         return 'OPEN 0' in self._wait('OPEN', seconds + 15)[1]
+
+    def renew(self, path, seconds):
+        """Wait until the TV removes the name, make the file again at once and hold it. Blocks."""
+        self._send(f'N {path} {seconds}')
+        return 'OPEN 0' in self._wait('OPEN', seconds + 15, alive=40)[1]
 
     def skip(self, position):
         """Only valid once, before the first read."""

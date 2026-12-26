@@ -81,6 +81,14 @@ class Team:
         if h:
             h.close()
 
+    @classmethod
+    def of(cls, holders, note):
+        t = cls.__new__(cls)
+        t.index, t.note, t.ready = 0, note, list(holders)
+        t.stop, t.path, t.threads = threading.Event(), f'{recorder.DIR}/TimeShifting.ts.0', []
+        t.tidy = lambda: None       # file 0 belongs to the Door
+        return t
+
     def take(self):
         return self.ready.pop(0) if self.ready else None
 
@@ -91,6 +99,88 @@ class Team:
 
     def tidy(self):
         """Remove the prepared file if the TV never used it."""
+        try:
+            remote(f'[ -e {self.path} ] && [ ! -s {self.path} ] && rm {self.path}; true')
+        except Exception:
+            pass
+
+
+class Door:
+    """Keep an empty first file ready while recording, so that a new channel's stream lands in it.
+
+    On a channel change the TV clears its folder and starts again with file 0. Two workers on the TV
+    make the file again the moment its name disappears, and hold every version until one gets data.
+    """
+    def __init__(self, note):
+        self.path, self.note = f'{recorder.DIR}/TimeShifting.ts.0', note
+        self.held, self.lock, self.stop = [], threading.Lock(), threading.Event()     # (time, holder)
+        for _ in range(2):
+            threading.Thread(target=self._keep, daemon=True).start()
+
+    def _keep(self):
+        fresh = True
+        while not self.stop.is_set():
+            h = None
+            try:
+                # A name that is still there with data belongs to the channel being recorded: wait for it to go.
+                if fresh and remote(f'[ -e {self.path} ] || : > {self.path}; [ -s {self.path} ] && echo used; true') == 'used':
+                    fresh = False
+                h = Holder(recorder.TV)
+                if h.open(self.path, 5) if fresh else h.renew(self.path, 3600):
+                    fresh = False
+                    with self.lock:
+                        if not self.stop.is_set():
+                            self.held.append((time.monotonic(), h))
+                            continue
+                elif fresh:
+                    self.stop.wait(1)
+            except Exception as e:
+                self.note(f'First file not ready: {type(e).__name__}')
+                fresh = True
+                self.stop.wait(3)
+            if h:
+                h.close()
+
+    def renewed(self):
+        """Seconds since the file last had to be made again."""
+        with self.lock:
+            return time.monotonic() - max((t for t, _ in self.held), default=0)
+
+    def data(self):
+        """(first bytes, their holder, spares) once a held file has data, else None."""
+        with self.lock:
+            held = sorted(self.held, key=lambda x: x[0])
+        newest = held[-1][0] if held else 0
+        last = -9.0
+        for t, h in held:
+            if t - last < 1:
+                continue        # same version as the one before
+            last = t
+            try:
+                d = h.read(timeout=READ_TIMEOUT)
+            except LOST:
+                self._drop(h)
+                continue
+            if d:
+                spares = [x for u, x in held if x is not h and abs(u - t) < 1]
+                with self.lock:
+                    self.held = [x for x in self.held if x[1] is not h and x[1] not in spares]
+                return d, h, spares
+            if newest - t > 1 and time.monotonic() - newest > 60:
+                self._drop(h)
+        return None
+
+    def _drop(self, h):
+        with self.lock:
+            self.held = [x for x in self.held if x[1] is not h]
+        h.close()
+
+    def close(self):
+        self.stop.set()
+        with self.lock:
+            for _, h in self.held:
+                h.close()
+            self.held = []
         try:
             remote(f'[ -e {self.path} ] && [ ! -s {self.path} ] && rm {self.path}; true')
         except Exception:
@@ -121,8 +211,12 @@ def keep_awake(on):
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
 
 
-def record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None, planned_channel=None):
-    """Press Select (or key) once the first file is held. join=N waits for file N and sends no key by itself."""
+def record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None, planned_channel=None, job=None, follow=True):
+    """Press Select (or key) once the first file is held. join=N waits for file N and sends no key by itself.
+
+    follow: when the TV's channel changes, go on with the new channel in a new part. The TV is never tuned back.
+    job: id of a job whose control file may move the end or stop the recording.
+    """
     stop = stop or threading.Event()
     recorder.find_usb()
     if join is None:
@@ -134,8 +228,10 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
     folder = LIBRARY / (dt.datetime.now().strftime('%Y-%m-%d %H-%M-%S') + ' ' + name)
     folder.mkdir(parents=True)
     target, lock = folder / 'Recording.ts', threading.Lock()
+    clock = lambda t=None: dt.datetime.fromtimestamp(t or time.time()).astimezone().isoformat(timespec='seconds')
     status = dict(title=name, start=dt.datetime.now().isoformat(timespec='seconds'), requested_seconds=seconds,
-                  stalls=0, gaps=0, files=0, loops=0, stale_pages=0, planned_channel=planned_channel)
+                  stalls=0, gaps=0, files=0, loops=0, stale_pages=0, planned_channel=planned_channel,
+                  job=job, planned_end=clock(time.time() + seconds), reason=None)
 
     def note(text, log='checkpoint.txt'):
         with lock:
@@ -146,7 +242,7 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
                 pass
 
     def update(state):
-        status.update(state=state, bytes=total, elapsed=int(time.monotonic() - started),
+        status.update(state=state, bytes=before + total, elapsed=int(time.monotonic() - started),
                       sync_events=sync.breaks, sync_loss=sync.breaks > 0, blank_bytes=sync.blank)
         try:
             (folder / 'status.tmp').write_text(json.dumps(status, indent=2), encoding='utf8')
@@ -154,6 +250,39 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
         except OSError:
             pass
         report(state, target, status.copy())
+
+    def channel_line(at, part, size, channel=None, **more):
+        with lock, (folder / 'channels.jsonl').open('a', encoding='utf8') as f:
+            print(json.dumps(dict(at=clock(at), part=part, bytes=size, channel=channel, station=None, **more)), file=f)
+
+    def off_antenna():
+        try:
+            t = remote("dumpsys power | grep mWakefulness=; dumpsys window | grep mCurrentFocus")
+            return 'mWakefulness=Awake' not in t or 'com.amazon.tv.livetv' not in t
+        except Exception:
+            return False
+
+    def control():
+        """Read the job's control file: a new end (time.time() style), or a stop."""
+        nonlocal ends
+        try:
+            c = json.loads((LIBRARY / 'jobs' / f'{job}.control.json').read_text(encoding='utf8'))
+            if c.get('stop'):
+                status['reason'] = c.get('reason')
+                stop.set()
+            if c.get('end'):
+                new = dt.datetime.fromisoformat(c['end'])
+                new = min(new.timestamp(), born + 12 * 3600) if new.tzinfo else 0
+                old = ends or born + seconds
+                if new > old + 1 or 0 < new < old - 1 and c.get('by') == 'owner':
+                    ends, status['planned_end'] = new, clock(new)
+                    note(f'Planned end is now {clock(new)} ({c.get("by")})')
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError) as e:
+            if str(e) not in seen:
+                seen.add(str(e))
+                note(f'Control file ignored: {e}')
 
     def watch():
         while not done.wait(30):
@@ -168,22 +297,23 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
         except Exception as e:
             note(f'No diagnosis: {type(e).__name__}', 'stall.log')
 
-    def make_replay():
+    def make_replay(target, done):
         try:
-            remux(target, done)
+            remux(target, done, target.name.replace('Recording', 'Replay'))
         except Exception as e:
             note(f'Replay failed, raw capture kept: {e}')
 
     total, sync, done, started = 0, Sync(), threading.Event(), time.monotonic()
+    before, part, born, ends, seen, door, ended = 0, 1, time.time(), None, set(), None, threading.Event()
     keep_awake(True)
     index = join or 0
     team, following, holder = Team(index, note), None, None
     teams, head = {index: team}, Head(recorder.TV, LOG_TAG)
     out = target.open('wb', buffering=0)
-    mux = threading.Thread(target=make_replay, daemon=True)
-    mux.start()
+    muxes = [threading.Thread(target=make_replay, args=(target, ended), daemon=True)]
+    muxes[0].start()
     threading.Thread(target=watch, daemon=True).start()
-    state = 'Interrupted'
+    state, coming = 'Interrupted', None
     try:
         update('Starting')
         # A channel change still settling can delete the prepared file, so it must
@@ -207,6 +337,7 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
             remote(f'input keyevent {key}')
         started = last = shown = tried = time.monotonic()
         position, lost, status['files'] = 0, None, 1
+        paused, looked, checked, part_start = None, 0.0, 0.0, started
         lap, size, base = 1, 0, 0      # loop number, loop length, where this file starts in the loop
         begins, tails, old, margin = {index: 0}, {}, None, MARGIN
 
@@ -254,17 +385,30 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
         while True:
             now = time.monotonic()
             # In the loop the copy runs behind the broadcast, so the last part needs extra time.
-            behind = margin * (now - started) / total if lap > 1 else 0
-            if stop.is_set() or now - started >= seconds + behind:
-                state = 'Stopped by user' if stop.is_set() else 'Timer ended' if total else 'Missed startup, no data'
+            behind = margin * (now - part_start) / total if lap > 1 and not paused else 0
+            if job and now - checked > 5:
+                checked = now
+                control()
+            if stop.is_set() or (time.time() - ends if ends else now - started - seconds) >= behind:
+                state = 'Stopped by user' if stop.is_set() else 'Timer ended' if before + total else 'Missed startup, no data'
                 break
             if shutil.disk_usage(folder).free < RESERVE:
                 state = 'Stopped, disk reserve reached'
                 break
             if now - shown >= 1:
-                update('Recording')
+                update(paused or 'Recording')
                 shown = now
             data = b''
+            if follow and total and not door and now - part_start > 15:
+                door = Door(note)
+            # A new channel shows as data in a newly made file 0. Look when the old one stops or the file was replaced.
+            if door and not coming and now - looked > 1 and (now - last > 3 or lost or door.renewed() < 60):
+                looked = now
+                coming = door.data()
+                if coming:
+                    came = time.time()
+                    note('The channel changed. Saving the rest of the old one')
+                    margin = min(margin, MARGIN // 8)       # the TV no longer writes to the old files
             if not holder and not lost:
                 holder = team.take()
                 if holder and position:
@@ -327,8 +471,15 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
                     holder = None
                     continue
             if data:
+                if paused:
+                    paused = None
+                    note('Data is back on the same channel')
+                    channel_line(None, target.name, total, planned_channel if part == 1 else None)
                 if not total:
-                    started = now
+                    started = part_start = now
+                    if not ends:
+                        status['planned_end'] = clock(time.time() + seconds)
+                    channel_line(None, target.name, 0, planned_channel)
                     head.reset()
                     note('First data')
                 if old is not None:
@@ -363,6 +514,38 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
             # The TV only logs its position once it loops, so a first position far behind ours means loop 2.
             if lap == 1 and not head.laps and head.end is not None and head.end < total - min(SUB // 16, total // 4):
                 head.laps = 1
+            if coming and not fresh and not data and (lap > 1 or lost or idle >= 2):
+                if holder and lap == 1:
+                    try:
+                        drain(holder)
+                    except LOST as e:
+                        note(f'End of the old channel cut short: {e}')
+                note(f'Part {part} finished at {total}')
+                for t in {id(t): t for t in (*teams.values(), team, following) if t}.values():
+                    t.close()
+                    t.tidy()
+                if holder:
+                    holder.close()
+                ended.set()
+                out.close()
+                (opening, holder, spares), coming = coming, None
+                before, total, part, ended = before + total, 0, part + 1, threading.Event()
+                target = folder / f'Recording-{part}.ts'
+                out = target.open('wb', buffering=0)
+                muxes.append(threading.Thread(target=make_replay, args=(target, ended), daemon=True))
+                muxes[-1].start()
+                breaks, blank = sync.breaks, sync.blank
+                sync = Sync()
+                sync.breaks, sync.blank = breaks, blank
+                head.reset()
+                team, following, lost, paused = Team.of(spares, note), None, None, None
+                teams, index, position, last, part_start = {0: team}, 0, 0, time.monotonic(), time.monotonic()
+                lap, size, base, begins, tails, old, margin = 1, 0, 0, {0: 0}, {}, None, MARGIN
+                status['files'] += 1
+                channel_line(came, target.name, 0)
+                note(f'Part {part} started')
+                write(opening)
+                continue
             if not fresh and lap == 1 and holder and not data and idle >= 5 and head.laps and 0 in begins:
                 try:
                     drain(holder)
@@ -410,6 +593,15 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
                 write(opening)
                 status['files'] += 1
                 continue
+            if follow and door and not paused and not coming and (idle > 30 or lost and now - lost > 30):
+                away = off_antenna()
+                if away or idle > IDLE_LIMIT or lost:
+                    paused = 'Paused, not antenna' if away else 'Paused, no signal'
+                    note(paused)
+                    channel_line(None, None, 0, source='not_antenna' if away else 'no_signal')
+            if paused:
+                stop.wait(1)
+                continue
             if lost and now - lost > 45 * 60 or not lost and idle > IDLE_LIMIT:
                 state = 'Interrupted, source ended'
                 break
@@ -428,6 +620,12 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
         return folder
     finally:
         done.set()
+        ended.set()
+        if door:
+            door.close()
+        if coming:
+            for h in (coming[1], *coming[2]):
+                h.close()
         out.close()
         if holder:
             holder.close()
@@ -435,10 +633,11 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
         for t in {id(t): t for t in (*teams.values(), team, following) if t}.values():
             t.close()
             t.tidy()
-        mux.join(60)
+        for mux in muxes:
+            mux.join(60)
         try:
-            status['playable_seconds'] = round(float(cmd(['ffprobe', '-v', 'quiet', '-show_entries', 'format=duration',
-                                                          '-of', 'csv=p=0', str(folder / 'Replay.ts')], 60)), 1)
+            status['playable_seconds'] = round(sum(float(cmd(['ffprobe', '-v', 'quiet', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(p)], 60))
+                                                   for p in folder.glob('Replay*.ts')), 1)
         except Exception:
             pass
         if status['gaps'] or status['stale_pages'] or sync.blank or sync.breaks:

@@ -49,7 +49,7 @@ def lock():
     # Recorders started another way do not take the lock.
     for s in capture.LIBRARY.glob('*/status.json'):
         try:
-            if time.time() - s.stat().st_mtime < 60 and json.loads(s.read_text(encoding='utf8'))['state'].startswith(('Starting', 'Recording')):
+            if time.time() - s.stat().st_mtime < 60 and json.loads(s.read_text(encoding='utf8'))['state'].startswith(('Starting', 'Recording', 'Paused', 'Waiting')):
                 raise Stop(BUSY, 'another recording is running')
         except (OSError, ValueError, KeyError):
             pass
@@ -174,7 +174,7 @@ def tune(channel):
     raise Stop(NO_TUNE, f'channel {channel} not found in the Guide')
 
 
-def run(channel, minutes, title, stop):
+def run(channel, minutes, title, stop, job=None):
     held = lock()
     reach()
     if why := in_use():
@@ -185,7 +185,7 @@ def run(channel, minutes, title, stop):
         if shown[0] != path.parent:
             shown[0] = path.parent
             print(f'folder: {path.parent}', flush=True)
-        if state == 'Recording' and shown[2] != 'Recording':
+        if state == 'Recording' and shown[2] in ('', 'Starting'):
             ours(True)      # the recorder pressed Select itself
         if state != shown[2] or time.time() - shown[1] > 300:
             shown[1:] = [time.time(), state]
@@ -194,7 +194,7 @@ def run(channel, minutes, title, stop):
     for _ in range(3):      # only a start that saved nothing is tried again
         tune(channel)
         say(f'{channel} highlighted')
-        folder = capture.record(title, max(60, int(end - time.time())), stop=stop, report=report, join=0, key=SELECT, planned_channel=channel)
+        folder = capture.record(title, max(60, int(end - time.time())), stop=stop, report=report, join=0, key=SELECT, planned_channel=channel, job=job)
         s = json.loads((folder / 'status.json').read_text(encoding='utf8'))
         if s['bytes'] or stop.is_set():
             break
@@ -209,11 +209,14 @@ def main():
     p.add_argument('--channel', default=os.getenv('ANTENNA_PLANNED_CHANNEL'))
     p.add_argument('--minutes', type=int)
     p.add_argument('--title')
+    p.add_argument('--job', help='id of the job whose control file may move the end or stop it')
     p.add_argument('--learn', metavar='CHANNEL')
     a = p.parse_args()
     number = a.learn or a.channel or ''
     if not re.fullmatch(r'\d{1,2}\.\d{1,2}', number):
         p.error('Give a channel such as 29.1')
+    if a.job and not re.fullmatch(r'[\w.-]+', a.job):
+        p.error('Give a plain job id')
     if not a.learn and (not a.title or not a.minutes or not 1 <= a.minutes <= 480):
         p.error('Give a title and 1 to 480 minutes')
     stop = threading.Event()
@@ -228,7 +231,7 @@ def main():
             (TILES / f'{number}.gray').write_bytes(now)
             say('saved', number)
             return OK
-        return run(number, a.minutes, a.title, stop)
+        return run(number, a.minutes, a.title, stop, a.job)
     except Stop as e:
         say('ended:', e)
         return e.code
