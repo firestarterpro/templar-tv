@@ -1,0 +1,18 @@
+# User service for the server. Do not install until the recorder is proven and the owner agrees.
+# Install: copy to ~/.config/systemd/user/, put the settings in ~/.config/antenna-scheduler.env,
+# then: systemctl --user enable --now antenna-scheduler
+# To start after a reboot with nobody logged in: loginctl enable-linger
+[Unit]
+Description=Record Mavericks games from the antenna
+
+[Service]
+# Recording folders and library names carry local time.
+Environment=TZ=America/Chicago
+WorkingDirectory=%h/antenna-replay
+EnvironmentFile=%h/.config/antenna-scheduler.env
+ExecStart=/usr/bin/python3 schedule.py run
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

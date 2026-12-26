@@ -57,3 +57,9 @@ For multiple non-overlapping, finished replays, keep them local until assembly. 
     python assemble_game.py --away "Away" --home "Home" "Recordings/<first>" "Recordings/<second>"
 
 The helper checks track order, stream-copies, checks duration and decodes each join. It preserves sources. Inspect Replay.ts in the new folder before sending that single folder with segment_save.py. If joining is unsafe, retain distinct titles ending in part 1, part 2 and so on, and disclose the split. Check the full game separately for missing footage. A checksum alone cannot detect reception gaps.
+
+### Automatic recording
+
+`schedule.py` records every Mavericks game on antenna (NBC 5.1, ABC 8.1, KFAA 29.1) and files it under Games. The schedule comes from ESPN's public feed, refreshed every 3 hours, and only times, teams and channels are kept. `python3 schedule.py list` shows what will be recorded. `run` needs `ANTENNA_RECORD_CMD`, a command that tunes and records with `{channel} {minutes} {title}` filled in, and `ANTENNA_ARCHIVE`. Other settings are at the top of the file. A recording cut off by a reboot or a fault continues as the next part.
+
+On the server use `antenna-scheduler.service`. It is not installed yet, and a full run on the real TV is unverified.
