@@ -7,8 +7,9 @@ The game list comes from ESPN's public team schedule, so moved games are picked 
 also carries scores: only the fields read in parse() are ever kept, printed or saved.
 
 Settings (environment):
-  ANTENNA_RECORD_CMD  required by run. Tunes and records, with {channel} {minutes} {title} filled in.
-                      It runs until the recording ends and exits 0 only if it finished as planned.
+  ANTENNA_RECORD_CMD  another command in place of record_channel.py, with {channel} {minutes} {title}.
+  ANTENNA_TILES       the recorder's learned Guide pictures (same as record_channel.py).
+  ANTENNA_TESTED      channels confirmed on the real TV (29.1). Others are warned about.
   ANTENNA_ARCHIVE     required by run. The Sports library folder; games go to Games/ inside it.
   ANTENNA_LIBRARY     where the recorder writes its folders (same as capture.py).
   ANTENNA_STATE       folder for schedule.json, jobs.json and the optional overrides.json.
@@ -35,6 +36,14 @@ EARLY = dt.timedelta(minutes=int(os.getenv('ANTENNA_EARLY_MIN', '5')))
 LENGTH = dt.timedelta(minutes=int(os.getenv('ANTENNA_LENGTH_MIN', '165')))
 CENTRAL = ZoneInfo('America/Chicago')
 REFRESH = dt.timedelta(hours=3)
+TILES = Path(os.getenv('ANTENNA_TILES') or ROOT / 'tiles')
+TESTED = set(os.getenv('ANTENNA_TESTED', '29.1').split(','))
+# Exit codes of record_channel.py (see INTERFACES.md).
+EXITS = {0: 'finished as planned', 1: 'unexpected error', 2: 'wrong arguments', 3: 'could not reach the TV',
+         4: 'TV in use, left alone', 5: 'could not tune', 6: 'already recording', 7: 'stopped early',
+         8: 'tuned, but nothing was saved'}
+# A failed tune presses buttons on the TV, so it is not repeated as quickly.
+SLOW_RETRY = {1, 2, 5, 8}
 
 
 def now():
@@ -109,6 +118,21 @@ def window(game):
     return start - EARLY, start + LENGTH
 
 
+def warnings(upcoming):
+    """Channels that upcoming games need and that are not known to work, with the first such game."""
+    result = {}
+    for game in upcoming:
+        channel = game['channel']
+        if channel in result:
+            continue
+        when = f"{dt.datetime.fromisoformat(game['start']).astimezone(CENTRAL):%a %b %d}"
+        if not (TILES / f'{channel}.gray').is_file():
+            result[channel] = f'WARNING: channel {channel} has no Guide picture, so it cannot be tuned. Needed {when}.'
+        elif channel not in TESTED:
+            result[channel] = f'WARNING: channel {channel} has not been tried on the real TV. Needed {when}.'
+    return list(result.values())
+
+
 def status_of(folder):
     try:
         return json.loads((folder / 'status.json').read_text(encoding='utf-8-sig'))
@@ -133,8 +157,11 @@ def attempt(game, job, end):
     """Run the recorder once for whatever is left of the game. The one place that calls it."""
     minutes = max(1, int((end - now()).total_seconds() // 60))
     title = game['title'] + (f" part {len(job['parts']) + 1}" if job['parts'] else '')
-    command = [a.format(channel=game['channel'], minutes=minutes, title=title)
-               for a in shlex.split(os.environ['ANTENNA_RECORD_CMD'])]
+    custom = os.getenv('ANTENNA_RECORD_CMD')
+    template = shlex.split(custom) if custom else [sys.executable, str(ROOT / 'record_channel.py'), '--channel', '{channel}',
+                                                   '--minutes', '{minutes}', '--title', '{title}']
+    # An argument list, never a shell string.
+    command = [a.format(channel=game['channel'], minutes=min(minutes, 480), title=title) for a in template]
     before = folders()
     job['running'] = dict(title=title, before=sorted(f.name for f in before))
     save_job(game, job)
@@ -145,8 +172,11 @@ def attempt(game, job, end):
     last = status_of(LIBRARY / job['parts'][-1]).get('state', '') if job['parts'] else ''
     # Stopped by user counts as done, so a deliberate stop is never restarted.
     job['complete'] = bool(job['parts']) and (code == 0 or last.startswith('Stopped by user'))
+    job['last_exit'] = code
+    if not job['complete']:
+        job['retry_after'] = (now() + dt.timedelta(seconds=300 if code in SLOW_RETRY else 60)).isoformat()
     save_job(game, job)
-    log(f'Recorder ended with code {code}')
+    log(f"Recorder ended: {EXITS.get(code, 'unknown')} (code {code})")
 
 
 def collect(job):
@@ -207,13 +237,16 @@ def step():
         if job.get('complete') or busy():
             save_job(game, job)
             return False
+        if job.get('retry_after') and now() < dt.datetime.fromisoformat(job['retry_after']):
+            return False
         attempt(game, job, end)
         return True
     return False
 
 
 def run():
-    for name in ('ANTENNA_RECORD_CMD', 'ANTENNA_ARCHIVE'):
+    required = ['ANTENNA_ARCHIVE'] + ([] if os.getenv('ANTENNA_RECORD_CMD') else ['ANTENNA_TV', 'ANTENNA_SERIAL'])
+    for name in required:
         if not os.getenv(name):
             sys.exit(f'Set {name} first')
     fetched = None
@@ -221,6 +254,9 @@ def run():
         if not fetched or now() - fetched >= REFRESH:
             refresh()
             fetched = now()
+            soon = now() + dt.timedelta(days=4)
+            for warning in warnings([g for g in games() if now() < window(g)[1] and window(g)[0] < soon]):
+                log(warning)
         try:
             step()
             file_games()
@@ -237,6 +273,7 @@ def show():
         when = dt.datetime.fromisoformat(game['start']).astimezone(CENTRAL)
         print(f"{when:%a %b %d %I:%M %p}  {game['channel']:>4}  {game['title']}  [{game['id']}]")
     print(f'{len(upcoming)} games on antenna (times are Central)')
+    print(*warnings(upcoming), sep='\n')
     for game in read('schedule.json', []):
         if game.get('unconfirmed') and window(game)[1] > now() and game['id'] not in [g['id'] for g in upcoming]:
             when = dt.datetime.fromisoformat(game['start']).astimezone(CENTRAL)
