@@ -116,7 +116,7 @@ With `job='<id>'` (or `--job` on `record_channel.py`) a running recording follow
 
 ## Jobs (control file works, job files planned)
 
-Works now, rehearsed with the stand-in only: the control file, and `job`, `planned_end` and `reason` in `status.json`. Planned: the recorder picking up `jobs/<id>.json` by itself, `Waiting` and `Refused`. Until then the scheduler reads the job files and starts `record_channel.py --job <id>`.
+Works now, rehearsed with the stand-in only: the control file, and `job`, `planned_end` and `reason` in `status.json`. Planned: the recorder picking up `jobs/<id>.json` by itself, `Waiting` and `Refused`. Until then the scheduler starts `record_channel.py --job <id>`, which writes `jobs/<id>.json` itself if it isn't there yet.
 
 A job is one planned recording. It keeps going through channel changes. To request one, write `jobs/<id>.json` in the library folder: write a temporary file first, then rename it.
 

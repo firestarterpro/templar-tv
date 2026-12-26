@@ -61,11 +61,18 @@ if len(sys.argv) > 1:
     if case == 'locked':
         held = rc.lock()
     sys.argv[1:] = ['--minutes', '5', '--title', 'Test'] + ([] if case == 'from_env' else ['--channel', '5.1' if case == 'up_or_down' else '29.1'])
+    if case == 'job':
+        sys.argv += ['--job', 'j-1']
     if case == 'bad_args':
         sys.argv[1:] = ['--channel', 'KFAA', '--minutes', '5', '--title', 'x']
-    sys.exit(rc.main())
+    code = rc.main()
+    if case == 'job':
+        j = json.loads((lib / 'jobs/j-1.json').read_text())
+        length = rc.dt.datetime.fromisoformat(j['end']) - rc.dt.datetime.fromisoformat(j['start'])
+        assert (j['id'], j['title'], j['channel'], length.seconds) == ('j-1', 'Test', '29.1', 300), j
+    sys.exit(code)
 
-WANT = dict(ok=0, from_env=0, up_or_down=0, second_try=0, bad_args=2, no_tv=3, in_use=4, netflix=4, no_picture=5, locked=6, running=6, early=7, empty=8)
+WANT = dict(ok=0, job=0, from_env=0, up_or_down=0, second_try=0, bad_args=2, no_tv=3, in_use=4, netflix=4, no_picture=5, locked=6, running=6, early=7, empty=8)
 failed = 0
 for case, code in WANT.items():
     with tempfile.TemporaryDirectory() as d:
