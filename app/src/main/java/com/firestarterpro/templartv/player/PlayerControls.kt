@@ -7,7 +7,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.widget.EditText
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -24,6 +26,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import java.util.Locale
+import kotlin.math.abs
 
 /** The videos or songs the player was opened with, in order. */
 class PlayQueue(val ids: List<String>, val titles: List<String>, val types: List<String>)
@@ -57,6 +60,8 @@ class PlayerControls(
     private val prefs = PlayerPrefs(activity)
     private val bookmarks = Bookmarks(activity)
     private val keys = RemoteKeys()
+    private val dialpad = Dialpad()
+    private var dialAskedAt = 0L
     private val ab = AbRepeat()
     private val slow = SlowMotion()
     private val sleep = SleepTimer()
@@ -231,6 +236,7 @@ class PlayerControls(
     fun onKey(event: KeyEvent): Boolean {
         if (player == null) return false
         overlay.keepAwake()
+        if (isDialpad(event.device)) return onDialpadKey(event)
         val action = when (event.action) {
             KeyEvent.ACTION_DOWN -> keys.down(event.keyCode, event.repeatCount, overlay.layer)
             KeyEvent.ACTION_UP -> keys.up(event.keyCode, overlay.layer, event.isCanceled)
@@ -239,6 +245,64 @@ class PlayerControls(
         if (action == RemoteAction.PassOn) return false
         if (action != null) perform(action)
         return true
+    }
+
+    /** True when it came from the Dialpad. Its pointer is hidden, so it can't point at anything either. */
+    fun onMotion(event: MotionEvent): Boolean {
+        val p = player ?: return false
+        if (!isDialpad(event.device)) return false
+        if (event.actionMasked != MotionEvent.ACTION_SCROLL) return true
+        overlay.keepAwake()
+        dialpad.roll(event.getAxisValue(MotionEvent.AXIS_VSCROLL), event.eventTime)?.let { bigger ->
+            changeStep(ReplayStep.next(prefs.skip(kind).forwardSec, frameSteps, bigger, frames = kind != PlayKind.MUSIC))
+        }
+        val turned = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+        if (turned != 0f) {
+            dialpad.turn(turned)
+            handler.removeCallbacks(dialTurn)
+            dialTurn(p)
+        }
+        return true
+    }
+
+    // ---- Dialpad ----
+
+    private fun isDialpad(device: InputDevice?) = device != null && Dialpad.isDialpad(device.vendorId, device.productId)
+
+    private fun onDialpadKey(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (dialpad.down(event.keyCode, event.repeatCount)) {
+                handler.removeCallbacks(dialpadHold)
+                handler.postDelayed(dialpadHold, Dialpad.HOLD_MS)
+            }
+        } else if (event.action == KeyEvent.ACTION_UP) {
+            dialpad.up(event.keyCode, event.isCanceled)?.let {
+                handler.removeCallbacks(dialpadHold)
+                perform(it)
+            }
+        }
+        return true
+    }
+
+    private val dialpadHold = Runnable { dialpad.held()?.let { perform(it) } }
+
+    private val dialTurn = Runnable { player?.let { dialTurn(it) } }
+
+    /** Jumps by all clicks at once when the last jump is on screen, so a fast turn still shows pictures. */
+    private fun dialTurn(p: ExoPlayer) {
+        if (!dialpad.waiting) return
+        val now = SystemClock.uptimeMillis()
+        val waited = now - dialAskedAt
+        val busy = if (frameSteps) !frames.settled else p.playbackState == Player.STATE_BUFFERING
+        if (waited < DIAL_TICK_MS || (busy && waited < DIAL_WAIT_MS)) {
+            handler.postDelayed(dialTurn, DIAL_TICK_MS)
+            return
+        }
+        dialAskedAt = now
+        val clicks = dialpad.takeClicks()
+        if (frameSteps) return stepFrames(p, clicks)
+        val settings = prefs.skip(kind)
+        jumpBy(p, clicks * if (clicks > 0) settings.forwardSec else settings.backSec)
     }
 
     // ---- remote ----
@@ -322,8 +386,7 @@ class PlayerControls(
     private fun stepLabel() = if (frameSteps) "1 frame" else ReplayStep(prefs.skip(kind).forwardSec, false).label
 
     /** The next step size, the same both ways. Seconds are kept for this kind of video. */
-    private fun changeStep() {
-        val next = ReplayStep.after(prefs.skip(kind).forwardSec, frameSteps)
+    private fun changeStep(next: ReplayStep = ReplayStep.after(prefs.skip(kind).forwardSec, frameSteps)) {
         if (next.frame) {
             frameSteps = true
             overlay.setSkipLabels(prefs.skip(kind), frame = true)
@@ -336,10 +399,16 @@ class PlayerControls(
     }
 
     /** Pauses, and shows the picture before or after the one on screen. */
-    private fun stepFrame(p: ExoPlayer, forward: Boolean) {
-        if (!canJump(p)) return
+    private fun stepFrame(p: ExoPlayer, forward: Boolean) = stepFrames(p, if (forward) 1 else -1)
+
+    private fun stepFrames(p: ExoPlayer, count: Int) {
+        if (count == 0 || !canJump(p)) return
         p.pause()
-        val target = frames.step(forward, p.currentPosition, selectedFormat(C.TRACK_TYPE_VIDEO)?.frameRate)
+        val forward = count > 0
+        val steps = abs(count)
+        val frameRate = selectedFormat(C.TRACK_TYPE_VIDEO)?.frameRate
+        var target = 0L
+        repeat(steps) { target = frames.step(forward, p.currentPosition, frameRate) }
         if (forward && target > lastSpot(p, 0L)) {
             frames.moved()
             jog = null
@@ -347,7 +416,7 @@ class PlayerControls(
         }
         p.seekTo(target)
         overlay.peek()
-        overlay.say((if (forward) "+1 frame   " else "−1 frame   ") + preciseClock(target))
+        overlay.say("${if (forward) "+" else "−"}$steps ${if (steps == 1) "frame" else "frames"}   ${preciseClock(target)}")
     }
 
     /** Goes on to the next picture once the last one is on screen, so it runs as fast as this TV can. */
@@ -435,6 +504,8 @@ class PlayerControls(
 
     private fun dropHold() {
         keys.cancel()
+        dialpad.cancel()
+        handler.removeCallbacks(dialpadHold)
         scrub = null
         jog = null
     }
@@ -842,6 +913,9 @@ class PlayerControls(
         /** At this speed and below, Dolby and DTS sound is off instead of slowed. */
         const val QUIET_SPEED = 0.25f
         const val JOG_WAIT_MS = 1_000L
+        const val DIAL_TICK_MS = 80L
+        /** A jump that takes longer than this no longer holds the dial up. */
+        const val DIAL_WAIT_MS = 500L
         const val LONG_MESSAGE_MS = 4_000L
         const val RESTART_OK_MS = 10_000L
     }

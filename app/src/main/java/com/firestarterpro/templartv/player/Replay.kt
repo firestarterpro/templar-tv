@@ -15,6 +15,13 @@ data class ReplayStep(val seconds: Int, val frame: Boolean) {
             val bigger = LADDER.firstOrNull { it > seconds } ?: return ReplayStep(seconds, true)
             return ReplayStep(bigger, false)
         }
+
+        /** One size up or down, from a single frame to the biggest, without starting over at the ends. */
+        fun next(seconds: Int, frame: Boolean, bigger: Boolean, frames: Boolean): ReplayStep = when {
+            bigger -> if (frame) ReplayStep(LADDER.first(), false) else ReplayStep(LADDER.firstOrNull { it > seconds } ?: seconds, false)
+            frame -> ReplayStep(seconds, true)
+            else -> LADDER.lastOrNull { it < seconds }?.let { ReplayStep(it, false) } ?: ReplayStep(seconds, frames)
+        }
     }
 }
 

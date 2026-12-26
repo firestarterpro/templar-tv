@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
@@ -94,6 +96,8 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
             FrameLayout(this).apply {
                 setBackgroundColor(Color.BLACK)
                 addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                // The Dialpad counts as a mouse: no arrow over the picture.
+                if (newControls) pointerIcon = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL)
                 controls?.let { addView(it.overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
                 addView(status, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             },
@@ -265,6 +269,9 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = controls?.onKey(event) == true || super.dispatchKeyEvent(event)
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        controls?.onMotion(event) == true || super.dispatchGenericMotionEvent(event)
 
     override fun canSeekNow(): Boolean = player?.let { canSeek(it.currentMediaItemIndex) } == true
 
