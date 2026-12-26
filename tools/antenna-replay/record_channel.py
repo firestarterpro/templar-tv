@@ -10,7 +10,7 @@ As soon as the recording folder exists, its path is printed on a line starting w
 Exit codes: 0 finished as planned, 1 unexpected error, 2 wrong arguments, 3 could not reach the TV,
 4 TV in use, left alone, 5 could not tune, 6 already recording, 7 stopped early, 8 tuned but nothing was saved.
 """
-import argparse, json, os, re, signal, subprocess as sp, sys, threading, time
+import argparse, datetime as dt, json, os, re, signal, subprocess as sp, sys, threading, time
 from pathlib import Path
 import capture, recorder
 
@@ -54,6 +54,19 @@ def lock():
         except (OSError, ValueError, KeyError):
             pass
     return f
+
+
+def write_job(job, title, channel, end):
+    """Describe this recording in jobs/<id>.json, unless whoever started it already did."""
+    path = capture.LIBRARY / 'jobs' / f'{job}.json'
+    if path.exists():
+        return
+    path.parent.mkdir(exist_ok=True)
+    iso = lambda t: dt.datetime.fromtimestamp(t).astimezone().isoformat(timespec='seconds')
+    new = path.with_suffix('.tmp')
+    new.write_text(json.dumps(dict(id=job, title=title, channel=channel, start=iso(time.time()), end=iso(end),
+                                   requested_by='record_channel'), indent=2), encoding='utf8')
+    new.replace(path)
 
 
 def reach():
@@ -180,6 +193,8 @@ def run(channel, minutes, title, stop, job=None):
     if why := in_use():
         raise Stop(IN_USE, why)
     end, shown = time.time() + minutes * 60, [None, 0, '']
+    if job:
+        write_job(job, title, channel, end)
 
     def report(state, path, d):
         if shown[0] != path.parent:
