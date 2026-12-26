@@ -1,6 +1,9 @@
 package com.firestarterpro.templartv.jellyfin
 
 import android.content.Context
+import com.firestarterpro.templartv.player.Marker
+import com.firestarterpro.templartv.player.Markers
+import com.firestarterpro.templartv.player.PlayerInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -24,6 +27,11 @@ class JellyfinConfig(context: Context) {
     var userId: String
         get() = prefs.getString("user", "").orEmpty()
         set(v) { prefs.edit().putString("user", v).apply() }
+
+    /** Name of that user, so the TV can show whose watch progress it saves. */
+    var userName: String
+        get() = prefs.getString("user_name", "").orEmpty()
+        set(v) { prefs.edit().putString("user_name", v).apply() }
 
     val isConfigured: Boolean get() = serverUrl.isNotEmpty() && apiKey.isNotEmpty()
 
@@ -50,9 +58,12 @@ data class JellyfinItem(
 /** [collectionType] is the Jellyfin library type that holds this kind of item. */
 enum class JellyfinKind(val itemType: String, val collectionType: String) {
     MOVIE("Movie", "movies"), SERIES("Series", "tvshows"), ALBUM("MusicAlbum", "music"),
+
+    /** Recorded games, from the home-video library named "Sports". */
+    SPORTS("Video", "homevideos"),
 }
 
-data class JellyfinUser(val id: String, val isAdmin: Boolean, val disabled: Boolean)
+data class JellyfinUser(val id: String, val isAdmin: Boolean, val disabled: Boolean, val name: String = "")
 data class JellyfinLibrary(val id: String, val name: String, val collectionType: String)
 
 /** Minimal read-only Jellyfin client: lists the libraries, browses into them, and gives stream URLs. */
@@ -71,7 +82,19 @@ object JellyfinClient {
 
     /** Libraries for a tab. Preview libraries (name contains "preview") are left out so items aren't listed twice. */
     fun pickLibraries(libraries: List<JellyfinLibrary>, kind: JellyfinKind): List<JellyfinLibrary> =
-        libraries.filter { it.collectionType.equals(kind.collectionType, ignoreCase = true) && !it.name.contains("preview", ignoreCase = true) }
+        libraries.filter {
+            it.collectionType.equals(kind.collectionType, ignoreCase = true) &&
+                !it.name.contains("preview", ignoreCase = true) &&
+                // Family videos are the same library type, so Sports goes by its exact name.
+                (kind != JellyfinKind.SPORTS || it.name.trim().equals("Sports", ignoreCase = true))
+        }
+
+    /** The home-video library named "Recorded Shows". It opens as one tile at the end of My Shows. */
+    fun pickRecordedShows(libraries: List<JellyfinLibrary>): List<JellyfinLibrary> =
+        libraries.filter {
+            it.collectionType.equals("homevideos", ignoreCase = true) &&
+                it.name.trim().equals("Recorded Shows", ignoreCase = true)
+        }
 
     /** Drops repeats of the same title (and artist or year), keeping the first. */
     fun dedupe(items: List<JellyfinItem>): List<JellyfinItem> =
@@ -83,36 +106,50 @@ object JellyfinClient {
         val arr = JSONArray(get("$base/Users", key))
         val users = (0 until arr.length()).map { arr.getJSONObject(it) }.map {
             val policy = it.optJSONObject("Policy")
-            JellyfinUser(it.getString("Id"), policy?.optBoolean("IsAdministrator", false) == true, policy?.optBoolean("IsDisabled", false) == true)
+            JellyfinUser(
+                it.getString("Id"),
+                policy?.optBoolean("IsAdministrator", false) == true,
+                policy?.optBoolean("IsDisabled", false) == true,
+                it.optString("Name", ""),
+            )
         }
         val user = pickUser(users, config.userId) ?: error("No Jellyfin user found")
         if (user.id != config.userId) config.userId = user.id
+        if (user.name != config.userName) config.userName = user.name
         return user.id
     }
 
-    /** Top level of a tab: every movie, every series or every album, from the real (non-preview) libraries. */
+    /** Top level of a tab: every movie, series, album or recorded game, from the real (non-preview) libraries. */
     suspend fun list(config: JellyfinConfig, kind: JellyfinKind): Result<List<JellyfinItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val base = config.serverUrl
             val key = config.apiKey
             val uid = userId(config)
             val views = JSONObject(get("$base/Users/$uid/Views", key)).getJSONArray("Items")
-            val libs = pickLibraries(
-                (0 until views.length()).map { views.getJSONObject(it) }.map {
-                    JellyfinLibrary(it.getString("Id"), it.optString("Name", ""), it.optString("CollectionType", ""))
-                },
-                kind,
-            )
+            val all = (0 until views.length()).map { views.getJSONObject(it) }.map {
+                JellyfinLibrary(it.getString("Id"), it.optString("Name", ""), it.optString("CollectionType", ""))
+            }
+            val libs = pickLibraries(all, kind)
             val q = "IncludeItemTypes=${kind.itemType}&Recursive=true&SortBy=SortName"
+            if (kind == JellyfinKind.SPORTS) {
+                // No server-wide fallback here: without a Sports library that would list family videos.
+                val games = libs.flatMap { fetch(config, uid, "$q&ParentId=${it.id}") }
+                return@runCatching RecordingNames.arrange(games).map { it.copy(imageUrl = "") }
+            }
             val items = if (libs.isEmpty()) fetch(config, uid, q)
             else libs.flatMap { fetch(config, uid, "$q&ParentId=${it.id}") }.sortedBy { it.title.lowercase() }
-            dedupe(items)
+            val recorded = if (kind == JellyfinKind.SERIES) pickRecordedShows(all) else emptyList()
+            dedupe(items) + recorded.map {
+                JellyfinItem(id = it.id, title = it.name, subtitle = "", imageUrl = "", type = "CollectionFolder", isFolder = true)
+            }
         }
     }
 
-    /** What is inside a series (seasons), a season (episodes) or an album (tracks). */
+    /** What is inside a series (seasons), a season (episodes), an album (tracks) or a recordings library. */
     suspend fun children(config: JellyfinConfig, parentId: String): Result<List<JellyfinItem>> = withContext(Dispatchers.IO) {
-        runCatching { fetch(config, userId(config), "ParentId=$parentId&SortBy=ParentIndexNumber,IndexNumber,SortName") }
+        runCatching {
+            RecordingNames.arrange(fetch(config, userId(config), "ParentId=$parentId&SortBy=ParentIndexNumber,IndexNumber,SortName"))
+        }
     }
 
     /** Searches movies, series, and albums on the configured Jellyfin server. */
@@ -132,6 +169,29 @@ object JellyfinClient {
         }
     }
 
+    /**
+     * What the server has saved right now (position, runtime, watched) for these items, by item id.
+     * An id the server doesn't return is missing from the map.
+     */
+    suspend fun savedStates(config: JellyfinConfig, ids: List<String>): Result<Map<String, JellyfinItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val uid = userId(config)
+            ids.filter { it.isNotEmpty() }.distinct().chunked(IDS_PER_REQUEST)
+                .flatMap { fetch(config, uid, "Ids=${it.joinToString(",")}") }
+                .associateBy { it.id }
+        }
+    }
+
+    /** Chapters of a video, and which show it belongs to. */
+    suspend fun playerInfo(config: JellyfinConfig, itemId: String): Result<PlayerInfo> = withContext(Dispatchers.IO) {
+        runCatching { Markers.info(JSONObject(get("${config.serverUrl}/Items/$itemId?userId=${userId(config)}", config.apiKey))) }
+    }
+
+    /** Where the intro is, or null when the server doesn't know. */
+    suspend fun intro(config: JellyfinConfig, itemId: String): Result<Marker?> = withContext(Dispatchers.IO) {
+        runCatching { Markers.intro(JSONObject(get("${config.serverUrl}/MediaSegments/$itemId?includeSegmentTypes=Intro", config.apiKey))) }
+    }
+
     /** Reads every page (500 at a time), so big libraries are not cut off. */
     private fun fetch(config: JellyfinConfig, uid: String, q: String): List<JellyfinItem> {
         val base = config.serverUrl
@@ -149,6 +209,8 @@ object JellyfinClient {
 
     private const val PAGE = 500
     private const val MAX_ITEMS = 50_000
+    /** Keeps the request address short enough for any server. */
+    private const val IDS_PER_REQUEST = 50
 
     /** Keep reading while the last page was full and the total (when known) isn't reached yet. */
     fun morePages(pageSize: Int, readSoFar: Int, total: Int): Boolean =

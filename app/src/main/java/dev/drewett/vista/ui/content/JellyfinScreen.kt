@@ -36,6 +36,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,6 +54,7 @@ import com.firestarterpro.templartv.jellyfin.JellyfinConfig
 import com.firestarterpro.templartv.jellyfin.JellyfinItem
 import com.firestarterpro.templartv.jellyfin.JellyfinKind
 import com.firestarterpro.templartv.jellyfin.JellyfinPlayerActivity
+import com.firestarterpro.templartv.jellyfin.JellyfinSyncRules
 
 private sealed interface JfState {
     object Loading : JfState
@@ -65,7 +67,7 @@ private sealed interface JfState {
 private data class Level(val id: String, val title: String)
 
 /**
- * My Movies, My Shows and My Music: the personal Jellyfin library, browsed and played inside
+ * My Movies, My Shows, My Music and My Sports: the personal Jellyfin library, browsed and played inside
  * Templar TV. Without a server key it shows a setup form (key stays on this device, never in git).
  */
 @Composable
@@ -81,6 +83,9 @@ fun JellyfinScreen(
     var editing by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
     var stack by remember { mutableStateOf(listOf<Level>()) }
+    // Whose watch progress this TV saves. Music is not synced, so it says nothing there.
+    val syncs = remember { kind != JellyfinKind.ALBUM && FeatureFlags.isEnabled(context, Flag.JELLYFIN_SYNC) }
+    var savedAs by remember { mutableStateOf(JellyfinSyncRules.savedAs(config.userName)) }
 
     // Opening a show or album swaps the whole grid. If the focused tile just vanished, Android
     // moves focus to the first tab ("Templar TV"), and tabs select on focus, so the tab changed.
@@ -112,6 +117,7 @@ fun JellyfinScreen(
             onSuccess = { JfState.Ready(it) },
             onFailure = { JfState.Failed(it.message ?: "Couldn't reach Jellyfin") },
         )
+        savedAs = JellyfinSyncRules.savedAs(config.userName)
         // After moving between levels, put focus on the first tile (never on first open of the tab:
         // that would pull focus off the tabs).
         if (holding) {
@@ -135,6 +141,16 @@ fun JellyfinScreen(
                 .focusProperties { canFocus = holding }
                 .focusable(),
         )
+        if (syncs && savedAs.isNotEmpty()) {
+            Text(
+                savedAs,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 4.dp),
+            )
+        }
         val s = state
         when {
             editing || s is JfState.NeedsSetup -> SetupForm(config, contentFocus, onDone = { editing = false; reload++ }, onCancel = if (s is JfState.NeedsSetup) null else ({ editing = false }))
@@ -147,17 +163,22 @@ fun JellyfinScreen(
             s is JfState.Ready -> {
                 if (s.items.isEmpty()) {
                     Column(Modifier.fillMaxSize().padding(48.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text("Nothing here yet.", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
+                        Text(
+                            if (kind == JellyfinKind.SPORTS && stack.isEmpty()) "Nothing here yet. Recorded games show up from a Jellyfin library named Sports."
+                            else "Nothing here yet.",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
                         Button("Server settings", Modifier.focusRequester(contentFocus)) { editing = true }
                     }
                 } else {
                     val firstType = s.items.first().type
                     val ratio = when (firstType) {
-                        "Episode" -> 16f / 9f
+                        "Episode", "Video" -> 16f / 9f
                         "MusicAlbum", "Audio" -> 1f
                         else -> 2f / 3f
                     }
-                    val minCell = if (firstType == "Episode") 260.dp else 168.dp
+                    val minCell = if (firstType == "Episode" || firstType == "Video") 260.dp else 168.dp
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = minCell),
                         contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 12.dp, bottom = 40.dp),
@@ -170,7 +191,8 @@ fun JellyfinScreen(
                                 Modifier.then(if (index == 0) Modifier.focusRequester(contentFocus) else Modifier),
                             ) {
                                 if (item.isFolder) go(stack + Level(item.id, item.title))
-                                else JellyfinPlayerActivity.play(context, config, if (stack.isEmpty()) listOf(item) else s.items, item)
+                                // A recording plays on its own; it never rolls into the next one.
+                                else JellyfinPlayerActivity.play(context, config, if (stack.isEmpty() || item.type == "Video") listOf(item) else s.items, item)
                             }
                         }
                         if (stack.isEmpty()) item(key = "settings") {
@@ -194,7 +216,18 @@ private fun PosterTile(item: JellyfinItem, ratio: Float, modifier: Modifier, onC
         ) {
             val ctx = LocalContext.current
             val key = remember { JellyfinConfig(ctx).apiKey }
-            AsyncImage(
+            if (item.imageUrl.isEmpty()) {
+                // Recordings have no picture on purpose, so the tile itself carries the title.
+                Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        item.title,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+            } else AsyncImage(
                 model = remember(item.imageUrl) {
                     coil.request.ImageRequest.Builder(ctx).data(item.imageUrl)
                         .addHeader("Authorization", JellyfinClient.authHeader(key)).build()
@@ -236,6 +269,14 @@ private fun SetupForm(config: JellyfinConfig, contentFocus: FocusRequester, onDo
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground,
         )
+        val savedAs = remember { if (FeatureFlags.isEnabled(ctx, Flag.JELLYFIN_SYNC)) JellyfinSyncRules.savedAs(config.userName) else "" }
+        if (savedAs.isNotEmpty()) {
+            Text(
+                "$savedAs. Templar picked this user automatically.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+            )
+        }
         if (ip != null) {
             Text(
                 "Easiest: on your phone or PC, open  http://$ip:${JellyfinSetupServer.PORT}  and enter code  ${server.code}",

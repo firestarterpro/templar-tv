@@ -117,6 +117,11 @@ class HomeModelBuilderTest {
         assertNull(unknown.progress)
     }
 
+    @Test fun aRecordedGameShowsNoProgressBar() {
+        val entry = shelf(3, ProviderIds.JELLYFIN, "C", progress = 25, runtime = 100, kind = ProgressKind.EXACT).copy(contentType = "Video")
+        assertNull(with(HomeModelBuilder) { entry.toTile() }.progress)
+    }
+
     @Test fun continueWatchingMergesChannelTilesWithoutDuplicates() {
         val channel = listOf(
             HomeTile("card:1", TileKind.CHANNEL, "Poker Face"),
