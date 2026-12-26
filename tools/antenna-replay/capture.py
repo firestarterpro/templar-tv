@@ -14,6 +14,7 @@ import recorder
 from recorder import FLAGS, RESERVE, cmd, remote
 from replay import remux
 from holder import Holder, Stalled
+from overtime import ending_for
 
 LIBRARY = Path(os.getenv('ANTENNA_LIBRARY') or recorder.LIB)
 HOLDERS = int(os.getenv('ANTENNA_HOLDERS', '3'))
@@ -114,7 +115,7 @@ def keep_awake(on):
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
 
 
-def record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None):
+def record(title, seconds, stop=None, report=print, join=None, start_timeout=30, key=None, stop_by=None, extend=True):
     """Press Select (or key) once the first file is held. join=N waits for file N and sends no key by itself."""
     stop = stop or threading.Event()
     if join is None:
@@ -126,7 +127,8 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
     folder = LIBRARY / (dt.datetime.now().strftime('%Y-%m-%d %H-%M-%S') + ' ' + name)
     folder.mkdir(parents=True)
     target, lock = folder / 'Recording.ts', threading.Lock()
-    status = dict(title=name, start=dt.datetime.now().isoformat(timespec='seconds'), requested_seconds=seconds,
+    ending = ending_for(name, seconds, stop_by, extend)  # real games may run past seconds, see overtime.py
+    status = dict(title=name, start=dt.datetime.now().isoformat(timespec='seconds'), requested_seconds=ending.planned,
                   stalls=0, gaps=0, files=0)
 
     def note(text, log='checkpoint.txt'):
@@ -212,7 +214,7 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
 
         while True:
             now = time.monotonic()
-            if stop.is_set() or now - started >= seconds:
+            if stop.is_set() or ending.due(now - started):
                 state = 'Stopped by user' if stop.is_set() else 'Timer ended' if total else 'Missed startup, no data'
                 break
             if shutil.disk_usage(folder).free < RESERVE:
@@ -341,6 +343,9 @@ if __name__ == '__main__':
     how.add_argument('--join', type=int, metavar='N', help='wait for file N, send no key')
     p.add_argument('--minutes', type=int, default=20)
     p.add_argument('--title', default='Antenna')
+    p.add_argument('--stop-by', type=lambda v: dt.datetime.fromisoformat(v).timestamp(), metavar='TIME',
+                   help='end by this ISO time, for the next recording; include the UTC offset')
+    p.add_argument('--no-overtime', action='store_true', help='keep a game to exactly --minutes')
     a = p.parse_args()
     if not 1 <= a.minutes <= 480:
         p.error('Choose 1 to 480 minutes')
@@ -350,7 +355,8 @@ if __name__ == '__main__':
         if state != seen[1] or time.monotonic() - seen[0] > 300:
             seen[:] = [time.monotonic(), state]
             print(dt.datetime.now().strftime('%H:%M:%S'), state, d['elapsed'], 's', d['bytes'], 'bytes, stalls', d['stalls'], 'gaps', d['gaps'], flush=True)
-    folder = record(a.title, a.minutes * 60, report=progress, join=a.join, start_timeout=30 if a.join is None else 2700)
+    folder = record(a.title, a.minutes * 60, report=progress, join=a.join, start_timeout=30 if a.join is None else 2700,
+                    stop_by=a.stop_by, extend=not a.no_overtime)
     result = json.loads((folder / 'status.json').read_text(encoding='utf8'))
     print(json.dumps(result), flush=True)
     sys.exit(0 if result['state'].startswith('Timer ended') else 1)

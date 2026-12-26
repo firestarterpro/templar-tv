@@ -27,6 +27,17 @@ Use this one for long recordings. It uses the same settings and output files, an
 - stall.log and tv.log record what the TV was doing. The settings are listed at the top of capture.py.
 - 2026-12-26, real TV: a first version that waited for names stopped at 46 of 80 minutes. The current method recorded 80 of 80 minutes across two file changes with no hang. Hang recovery is only rehearsed with injected hangs. A full game length and a full TV drive are not yet verified.
 
+#### Games that run long
+
+`capture.py` handles this itself for a title like "Game Jazz at Pacers" with `--minutes` of 120 or more:
+
+- It records at least 3.5 hours, so ordinary overtime does not change the file length or hint at a close game.
+- After that it continues only while the game is still on or has not started, plus 10 minutes, up to 3 hours extra. It reads only the game's state from ESPN's public scoreboard, never scores, and logs nothing about it. The feed is unofficial; if it cannot be read, the recording gets 45 extra minutes.
+- `--stop-by 2026-12-26T23:27-06:00` ends the recording for the next one, even inside the 3.5 hours. The scheduler should pass this, a few minutes before the next start.
+- `--no-overtime` keeps the exact length.
+
+Checks: `python -m unittest test_overtime`. Not yet tried during a real recording.
+
 To copy a finished replay, pass its actual path to the following command.
 
     python server_save.py "Recordings/<folder>/Replay.ts"
