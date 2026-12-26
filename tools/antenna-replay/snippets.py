@@ -5,7 +5,7 @@
 Reads the folder's channels.jsonl, one line each time the channel changes:
     {"at": ISO time with offset, "part": file name, "bytes": size of that part then,
      "channel": "29.1" or null, "station": "KFAA" or null}
-A line with "source": "not_antenna" (HDMI or an app) ends the previous channel and cuts nothing.
+A line with no part (an app, HDMI or no signal) cuts nothing; a later line may name the same part again.
 The game's channel is planned_channel in status.json, or the first line's if that is missing.
 An optional guide.json ([{"channel", "start", "end", "title"}]) names what was airing.
 
@@ -19,6 +19,8 @@ from pathlib import Path
 FLAGS = getattr(sp, 'CREATE_NO_WINDOW', 0)
 PACKET = 188
 SHORTEST = 5  # seconds; anything shorter is a channel flip, logged without a file
+# The recording names only the starting channel, so going back to the game looks like any other unknown channel.
+LONGEST_UNKNOWN = 20 * 60  # seconds
 RESERVE = 20 * 1024 ** 3
 
 
@@ -49,6 +51,18 @@ def spans(folder, line, after):
     found = [(path, start, None)]
     if nxt and nxt.get('bytes'):
         found.append((part_path(folder, nxt['part']), 0, nxt['bytes']))
+    return found
+
+
+def parts(lines):
+    """Lines that start something new: no pauses, and no repeat of a part after a pause."""
+    found = []
+    for line in lines:
+        if not line.get('part'):
+            continue
+        if found and (found[-1]['part'], found[-1].get('channel')) == (line['part'], line.get('channel')):
+            continue
+        found.append(line)
     return found
 
 
@@ -146,10 +160,11 @@ def split(folder, publish=None, reserve=RESERVE):
     out = folder / 'clips'
     out.mkdir(exist_ok=True)
     clips = []
+    lines = parts(lines)
     for index, line in enumerate(lines):
         channel = line.get('channel')
         is_game = channel is not None and channel == game or not planned and index == 0
-        if is_game or not line.get('part') or line.get('source') == 'not_antenna':
+        if is_game:
             continue
         after = lines[index + 1] if index + 1 < len(lines) else None
         pieces = spans(folder, line, after)
@@ -159,7 +174,10 @@ def split(folder, publish=None, reserve=RESERVE):
         end = start + timedelta(seconds=seconds)
         title = airing(guide, channel, start, end)
         name, note = None, None
-        if seconds >= SHORTEST:
+        if channel is None and seconds > LONGEST_UNKNOWN:
+            work.unlink()
+            note = 'Long stretch with no channel number, may be the game. Left in the recording'
+        elif seconds >= SHORTEST:
             name = clip_name(start, channel, line.get('station'), title, seconds)
             work.replace(out / name)
             if publish:

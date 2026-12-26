@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 import snippets
 
@@ -89,6 +90,25 @@ class SnippetsTest(unittest.TestCase):
         self.part('Recording-2.ts', self.long)
         self.channels(line(0, 'Recording.ts', '29.1'), line(10, 'Recording-2.ts', '5.1'), line(20, None, None, source='not_antenna'))
         self.assertEqual([c['channel'] for c in snippets.split(self.folder)], ['5.1'])
+
+    def test_a_pause_and_return_makes_one_clip_not_two(self):
+        self.part('Recording.ts', self.long)
+        self.part('Recording-2.ts', self.long)
+        self.channels(line(0, 'Recording.ts', '29.1'), line(10, 'Recording-2.ts', None),
+                      line(20, None, None, source='no_signal'),
+                      line(30, 'Recording-2.ts', None, size=self.long.stat().st_size // 2))
+        clip, = snippets.split(self.folder)
+        self.assertEqual(clip['file'], '2026-12-26-19-00-10-Unknown-channel-8s.ts')
+
+    def test_a_long_unknown_stretch_is_left_in_the_recording(self):
+        self.part('Recording.ts', self.long)
+        self.part('Recording-2.ts', self.long)
+        self.channels(line(0, 'Recording.ts', '29.1'), line(10, 'Recording-2.ts', None))
+        with mock.patch.object(snippets, 'LONGEST_UNKNOWN', 6):
+            clip, = snippets.split(self.folder)
+        self.assertIsNone(clip['file'])
+        self.assertIn('may be the game', clip['note'])
+        self.assertEqual(list((self.folder / 'clips').glob('*.ts')), [])
 
     def test_quick_flips_are_logged_without_a_file(self):
         self.part('Recording.ts', self.long)
