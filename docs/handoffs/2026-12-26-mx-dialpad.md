@@ -1,6 +1,6 @@
 # 2026-12-26 MX Dialpad for replay
 
-Last updated: 2026-12-26 01:55 CST
+Last updated: 2026-12-26 04:45 CST
 
 The owner wanted their Logitech MX Dialpad as the replay controller, and chose to pair it straight to the TV
 (not through the PC), on its third slot. The other two slots belong to the PC.
@@ -29,7 +29,8 @@ Four separate buttons are only possible through the PC (Logi Cool J), which was 
   added up while a jump is still loading, so a fast turn keeps showing pictures.
 - The TV's "pair accessory" screen hides the Dialpad: it announces itself as a generic input device. `tools/dialpad-test`
   pairs it. If it is ever unpaired, run that app again.
-- Not known: which way of the roller is "bigger" to the hand, and what the Dialpad does outside the player (its Back buttons
+- On the TV since 2026-12-26 04:35 CST. All controls passed with a simulated Dialpad, and the owner confirmed the real one works.
+- Not known: what the Dialpad does outside the player (its Back buttons
   probably go back).
 
 Rollback: install the build from before, or just switch the Dialpad to another slot. The new code does nothing without it.
