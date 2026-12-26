@@ -69,4 +69,8 @@ Rollback: turn off Settings > Features > "New player controls", or install the s
 The owner couldn't find the new controls: the Jellyfin tile on Templar's home opened the Jellyfin app, which has its own
 player. The tile now goes to the library tab used last (My Movies the first time). Switch: Settings > Features >
 "Jellyfin tile opens your library here". The app stays reachable with hold OK > Open, from search and from the quick menu.
-Continue-watching cards that the Jellyfin app itself publishes still open the app. Not yet tried on the TV.
+Continue-watching cards that the Jellyfin app itself publishes still open the app.
+
+Checked on the TV at 04:37 CST in the build that also holds the MX Dialpad (9de5ced): codes 142 and 183 move one frame, a
+picked video opens after leaving another with Home, the tile opens the library with its tab highlighted, Down enters the
+list, hold OK > Open opens the Jellyfin app. No crash. Still open: holding Right in 1-frame mode, Dolby sound in a replay.
