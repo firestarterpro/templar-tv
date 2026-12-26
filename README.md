@@ -133,6 +133,7 @@ under Settings → Features (`FeatureFlags.kt`).
 | Big-box home with five views, shelves, row manager, favourite shows, move and hide apps | working | merged; reported installed 2026-11-29 |
 | Classic home with TV-provider content rows, recently used, full app grid | working | wired |
 | My Movies, My Shows, My Music from Jellyfin with in-app playback | working | merged; reported installed 2026-11-29 |
+| Jellyfin tile opens your library tab, not the app (Settings > Features; hold OK > Open for the app) | new | written 2026-12-26; no device check yet |
 | My Sports: recorded games from a Jellyfin library named Sports, newest first, no pictures so a frame can't show a score | new | written 2026-12-25; no device check yet |
 | Recorded Shows tile in My Shows, from a Jellyfin library named Recorded Shows | new | written 2026-12-25; no device check yet |
 | Jellyfin key entry from a phone or PC | working | wired; on by default |
