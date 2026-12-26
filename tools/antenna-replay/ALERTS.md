@@ -8,7 +8,8 @@
 | Did NOT start | Missed startup, or a job has no data 10 minutes after its start | Urgent |
 | Stopped | Ends early, the drive fills, or `status.json` goes silent for 3 minutes | Urgent |
 | Stalled, recording again | No new data for 90 s, then data returns | High |
-| Paused, refused | The TV leaves the antenna; a job can't run | Normal, high |
+| Missing the recording | Paused for 3 minutes: the TV left the antenna, or no signal | High |
+| Refused | A job can't run | High |
 | Lost contact | The watcher itself stops checking in for 5 minutes during a recording | Urgent |
 | Gap | The recorder reports lost video | Normal |
 | TV not answering, TV is back | 3 failed pings while recording or about to | High |

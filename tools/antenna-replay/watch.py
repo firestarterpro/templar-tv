@@ -12,6 +12,7 @@ from pathlib import Path
 POLL = 10
 STALL = 90       # seconds with no new data
 SILENT = 180     # status.json not rewritten
+PAUSE = 180      # a shorter pause is not worth an alert
 SWITCH_AFTER = '5m'  # the ntfy server warns if this program stops checking in for this long
 SWITCH_EVERY = 60
 GRACE = 600      # an expected recording must have data this long after its start
@@ -31,7 +32,8 @@ ALERTS = {
     'stalled':     ('Recording stalled', 'No new video is arriving.', 'high', 'warning'),
     'gap':         ('Part of the recording was lost', 'It is still running, but there is a gap.', 'default', 'warning'),
     'resumed':     ('Recording again', 'New video is arriving.', 'default', 'white_check_mark'),
-    'paused':      ('Recording paused', 'The TV is not on the antenna.', 'default', 'warning'),
+    'off_antenna': ('You are missing the recording', 'Paused: the TV is showing an app, another input, or is off.', 'high', 'warning'),
+    'no_signal':   ('You are missing the recording', 'Paused: the antenna has no signal.', 'high', 'warning'),
     'refused':     ('Recording refused', 'The TV was in use, or two recordings overlap.', 'high', 'warning'),
     'tv_lost':     ('TV not answering', 'The recorder cannot reach the Toshiba.', 'high', 'warning'),
     'tv_back':     ('TV is back', 'The Toshiba is answering again.', 'low', 'white_check_mark'),
@@ -146,10 +148,13 @@ class Watcher:
                 continue
             if state.startswith(('Waiting', 'Paused')):
                 run['since'] = now
-                if state.startswith('Paused') and not run.get('paused'):
+                if not state.startswith('Paused'):
+                    continue
+                if now - run.setdefault('pause', now) >= PAUSE and not run.get('paused'):
                     run['paused'] = True
-                    self.alert('paused', title, now)
+                    self.alert('no_signal' if 'signal' in state else 'off_antenna', title, now)
                 continue
+            run.pop('pause', None)
             if size and not run.get('started'):
                 run['started'] = True
                 self.alert('started', title, now)

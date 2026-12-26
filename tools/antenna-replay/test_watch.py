@@ -88,12 +88,22 @@ class WatchTest(unittest.TestCase):
         self.job()
         self.assertEqual(self.step(NOW + 700, start=NOW - 900, size=5), ['started'])
 
-    def test_paused_and_refused(self):
+    def test_long_pause_and_refused(self):
         self.step(NOW, size=5)
-        self.assertEqual(self.step(NOW + 10, state='Paused, not antenna', size=5), ['paused'])
-        self.assertEqual(self.step(NOW + 300, state='Paused, not antenna', size=5), [])
-        self.assertEqual(self.step(NOW + 310, size=6), ['resumed'])
-        self.assertEqual(self.step(NOW + 320, name='r', state='Refused', size=0), ['refused'])
+        for n, (state, kind) in enumerate([('Paused, not antenna', 'off_antenna'), ('Paused, no signal', 'no_signal')]):
+            at = NOW + 1000 * n
+            self.assertEqual(self.step(at + 10, state=state, size=5 + n), [])
+            self.assertEqual(self.step(at + 180, state=state, size=5 + n), [])
+            self.assertEqual(self.step(at + 200, state=state, size=5 + n), [kind])
+            self.assertEqual(self.step(at + 900, state=state, size=5 + n), [])
+            self.assertEqual(self.step(at + 910, size=6 + n), ['resumed'])
+        self.assertEqual(self.step(NOW + 2000, name='r', state='Refused', size=0)[-1], 'refused')
+
+    def test_short_pause_is_quiet(self):
+        self.step(NOW, size=5)
+        self.assertEqual(self.step(NOW + 10, state='Paused, not antenna', size=5), [])
+        self.assertEqual(self.step(NOW + 100, size=6), [])
+        self.assertEqual(self.step(NOW + 110, state='Paused, not antenna', size=6), [])
 
     def test_lost_contact_warning_is_kept_alive_then_cancelled(self):
         calls = []

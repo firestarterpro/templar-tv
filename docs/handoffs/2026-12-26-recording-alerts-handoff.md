@@ -1,6 +1,6 @@
 # Recording alerts (2026-12-26)
 
-Built `tools/antenna-replay/watch.py`; setup in `ALERTS.md`. Status: tested with synthetic files only, not installed.
+Built `tools/antenna-replay/watch.py`; setup in `ALERTS.md`. Status: tested with synthetic files only, not installed. The server runs ntfy 2.38.4 (recorder thread), which supports the lost-contact warning.
 
 Decisions and why:
 - ntfy, because it already runs on the server: no new paid service or account.
