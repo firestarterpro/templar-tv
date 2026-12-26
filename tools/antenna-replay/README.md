@@ -57,3 +57,11 @@ For multiple non-overlapping, finished replays, keep them local until assembly. 
     python assemble_game.py --away "Away" --home "Home" "Recordings/<first>" "Recordings/<second>"
 
 The helper checks track order, stream-copies, checks duration and decodes each join. It preserves sources. Inspect Replay.ts in the new folder before sending that single folder with segment_save.py. If joining is unsafe, retain distinct titles ending in part 1, part 2 and so on, and disclose the split. Check the full game separately for missing footage. A checksum alone cannot detect reception gaps.
+
+### Commercials (commercials.py)
+
+Run after a recording finishes. It never cuts the recording.
+
+    python commercials.py "Recordings/<folder>/Replay.ts"
+
+It writes `marks/commercials-1.json` and `Replay.edl`, and keeps one small copy of each distinct commercial with an air log in `Recordings/commercials/`. It needs only Python and FFmpeg. Tried on 2026-12-26 on two real recordings: every break was found, about 7 to 8 percent of program time was also marked, and telling single commercials apart is rougher than finding breaks. See the notes at the top of the file.

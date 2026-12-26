@@ -1,5 +1,5 @@
 """python -m unittest test_commercials  (needs ffmpeg; makes its own synthetic clips)"""
-import json, sqlite3, subprocess as sp, tempfile, unittest
+import json, random, sqlite3, subprocess as sp, tempfile, unittest
 from pathlib import Path
 import commercials as c
 
@@ -23,22 +23,34 @@ def join(dest, parts):
 
 
 class Rules(unittest.TestCase):
-    def test_boundary_needs_black_and_silence(self):
+    def test_boundary_needs_both(self):
         self.assertEqual(c.boundaries([(10, 10.2), (20, 20.2)], [(10, 10.3)]), [10.1])
 
     def test_chain_steps_over_a_stray_mark(self):
         self.assertEqual(c.spot_chains([0, 30, 37.3, 60, 75]), [[(0, 30), (30, 60), (60, 75)]])
 
-    def test_graphic_on_screen_protects_play(self):
-        self.assertEqual(c.find_breaks([0, 30, 60], [True] * (60 * c.FPS)), [])
+    def test_often_counts_across_bitmaps(self):
+        self.assertEqual(c.often([0b111, 0b011, 0b001, 0b001], 2), 0b011)
+        self.assertEqual(c.often([0b111, 0b011, 0b001, 0b001], 4), 0b001)
 
-    def test_without_a_graphic_two_spots_are_not_enough(self):
-        self.assertEqual(c.find_breaks([0, 30, 60], None), [])
+    def test_gone_graphic_is_a_break_that_ends_early(self):
+        shown = [0.9] * 100 + [0.0] * 60 + [0.9] * 100
+        [br] = c.find_breaks(shown, [])
+        self.assertEqual((br['start'], br['end']), (101, 157))
+        self.assertEqual(c.find_breaks([0.9] * 300, [0, 30, 60, 90]), [])
 
-    def test_one_shared_end_card_is_not_the_same_ad(self):
-        x, y = [1] * 100 + [7] * 20, [2 ** 64 - 1] * 100 + [7] * 20
-        self.assertFalse(c.same_ad(x, y))
-        self.assertTrue(c.same_ad(x, x[2:]))
+    def test_without_a_graphic_nothing_is_trusted(self):
+        self.assertEqual([b['confidence'] for b in c.find_breaks([None] * 100, [0, 30, 60, 90])], [0.4])
+
+    def test_repeats_are_found_however_they_were_split(self):
+        def ad(seed, n=120):
+            return [random.Random(f'{seed}-{i // 4}').getrandbits(64) for i in range(n)]
+        index = c.Index()
+        index.add(1, ad('a'))
+        index.add(2, ad('b'))
+        self.assertEqual(index.find(ad('a')[20:] + ad('z', 30)), 1)
+        self.assertEqual(index.find([v ^ 5 for v in ad('b')]), 2)
+        self.assertIsNone(index.find(ad('new')[:100] + ad('a')[-20:]))
 
 
 class Recording(unittest.TestCase):
@@ -57,11 +69,11 @@ class Recording(unittest.TestCase):
             (folder / 'channels.jsonl').write_text('{"at": "2026-12-26T19:00:00-06:00", "part": "Recording.ts", "channel": "29.1"}\n')
             first = c.process(video, tmp / 'lib')
             second = c.process(video, tmp / 'lib')
-            sure = [(b['start'], b['end']) for b in first['breaks'] if b['sure']]
+            sure = [(b['start'], b['end']) for b in first['breaks'] if b['confidence'] >= 0.5]
             self.assertEqual(len(sure), 2, first['breaks'])
             for (a, b), (x, y) in zip(sure, [(40, 85), (125, 170)]):
-                self.assertLess(abs(a - x), 1)
-                self.assertLess(abs(b - y), 1)
+                self.assertLess(abs(a - x), 4)
+                self.assertTrue(y - 8 < b < y + 1, (b, y))
             self.assertEqual((first['airings'], first['new_commercials']), (4, 2))
             self.assertEqual((second['airings'], second['new_commercials']), (4, 0))
             db = sqlite3.connect(tmp / 'lib' / 'commercials.db')

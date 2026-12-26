@@ -12,44 +12,61 @@ In <library>/commercials:
   commercials.db             each distinct commercial and every time it aired
   clips/ad-000001.mp4        one small copy per distinct commercial
 
-A break is a run of spots of standard length (15, 30 s and so on), each separated by a
-black and silent moment. A spot only counts while the on-screen channel or score graphic
-is gone, so live play is not marked.
+A break is a stretch where the channel or score graphic that normally sits on screen is
+gone. On real recordings black-and-silent moments were too rare to rely on. The end of a mark
+is pulled in a few seconds, because skipping program is worse than showing a bit of an ad.
+Single commercials inside a break are told apart by silent picture cuts spaced 15, 30 s
+and so on.
 """
-import argparse, datetime as dt, json, os, re, sqlite3, subprocess as sp, sys, tempfile
+import argparse, collections, datetime as dt, json, os, re, sqlite3, subprocess as sp, sys, tempfile
 from pathlib import Path
 
 FLAGS = getattr(sp, 'CREATE_NO_WINDOW', 0)
 W, H, FPS = 160, 90, 4
-SPOTS = (5, 10, 15, 20, 30, 45, 60, 90)
+SPOTS = (10, 15, 20, 30, 45, 60, 90)
 TOLERANCE = 0.7             # seconds a spot may differ from a standard length
-LONGEST_BREAK = 480
-EDGE = 80                   # gradient strength counted as an edge
-BUG_SHARE = 0.5             # a pixel with an edge this often belongs to the on-screen graphic
-BUG_MIN_PIXELS = 25
+GW, GH = 320, 180           # picture size for finding the on-screen graphic
+STEEP = 6                   # brightness change that counts as an edge
+STEADY = 0.4                # an edge there this often belongs to the graphic
+WINDOW, STEP = 900, 60      # seconds: the graphic is relearned as programs change
+MIN_PIXELS = 25
+GONE = 0.4                  # share of the graphic showing, below which it is gone
+SHORTEST_BREAK, JOIN = 30, 10
+TRIM_END = 3
 MATCH_BITS = 10             # average differing bits (of 64) for two frames to be the same picture
 
 
 # ---- reading the video ----
 
+POSITIVE = bytes(49 if v >= 128 + STEEP else 48 for v in range(256))     # to the text "1" or "0"
+NEGATIVE = bytes(49 if v <= 128 - STEEP else 48 for v in range(256))
+BITS = GW * GH
+
+
 def scan(video):
-    """One decode pass: black and silent stretches, and two tiny pictures per sample."""
-    graph = (f'[0:v:0]scale=320:180,blackdetect=d=0.05:pix_th=0.10,fps={FPS},scale={W}:{H},format=gray,split[g][e];'
-             f"[e]sobel,lut=y='if(gt(val,{EDGE}),1,0)'[b];[g][b]vstack[v]")
-    cmd = ['ffmpeg', '-nostdin', '-nostats', '-hide_banner', '-v', 'info', '-i', str(video),
-           '-filter_complex', graph, '-map', '[v]', '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1',
-           '-map', '0:a:0', '-af', 'silencedetect=noise=-50dB:d=0.1', '-f', 'null', os.devnull]
-    hashes, edges = [], []
-    size = W * H
-    with tempfile.TemporaryFile() as log:
+    """One decode pass: black and silent stretches, 4 hashes and 1 set of edges per second."""
+    across, down = '0 0 0 -1 0 1 0 0 0', '0 -1 0 0 0 0 0 1 0'
+    graph = (f'[0:v:0]scale={GW}:{GH},blackdetect=d=0.05:pix_th=0.10,split[a][b];'
+             f'[a]fps={FPS},scale={W}:{H},format=gray[h];'
+             f"[b]fps=1,format=gray,split[x][y];[x]convolution=0m='{across}':0bias=128[gx];"
+             f"[y]convolution=0m='{down}':0bias=128[gy];[gx][gy]vstack[g]")
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as log:
+        planes = Path(tmp) / 'edges'
+        cmd = ['ffmpeg', '-nostdin', '-nostats', '-hide_banner', '-v', 'info', '-i', str(video),
+               '-filter_complex', graph, '-map', '[h]', '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1',
+               '-map', '[g]', '-f', 'rawvideo', '-pix_fmt', 'gray', str(planes),
+               '-map', '0:a:0', '-af', 'silencedetect=noise=-30dB:d=0.04', '-f', 'null', os.devnull]
+        hashes, edges = [], []
         with sp.Popen(cmd, stdout=sp.PIPE, stderr=log, creationflags=FLAGS) as proc:
-            while len(frame := proc.stdout.read(size * 2)) == size * 2:
-                hashes.append(dhash(frame[:size]))
-                edges.append(clear_border(frame[size:]))
+            while len(frame := proc.stdout.read(W * H)) == W * H:
+                hashes.append(dhash(frame))
         log.seek(0)
         text = log.read().decode(errors='replace')
-    if proc.returncode or not hashes:
-        raise RuntimeError('ffmpeg could not read the video: ' + text[-400:])
+        if proc.returncode or not hashes:
+            raise RuntimeError('ffmpeg could not read the video: ' + text[-400:])
+        with planes.open('rb') as f:
+            while len(both := f.read(BITS * 2)) == BITS * 2:
+                edges.append(edge_bits(both))
     black = [(float(a), float(b)) for a, b in re.findall(r'black_start:([\d.]+) black_end:([\d.]+)', text)]
     starts = [float(x) for x in re.findall(r'silence_start: (-?[\d.]+)', text)]
     ends = [float(x) for x in re.findall(r'silence_end: (-?[\d.]+)', text)]
@@ -57,16 +74,17 @@ def scan(video):
     return black, list(zip(starts, ends)), hashes, edges
 
 
-def clear_border(plane, margin=3):
-    """Drop picture edges (letterbox lines), which are there during commercials too."""
-    out = bytearray(plane)
-    blank = bytes(margin)
-    out[:W * margin] = bytes(W * margin)
-    out[-W * margin:] = bytes(W * margin)
-    for row in range(margin, H - margin):
-        out[row * W:row * W + margin] = blank
-        out[(row + 1) * W - margin:(row + 1) * W] = blank
-    return bytes(out)
+def edge_bits(both, margin=4):
+    """(rising across, rising down, falling across, falling down), one bit per pixel."""
+    out = []
+    for table in (POSITIVE, NEGATIVE):
+        for plane in (both[:BITS], both[BITS:]):
+            text = bytearray(plane.translate(table))
+            text[:GW * margin] = text[-GW * margin:] = b'0' * (GW * margin)
+            for row in range(margin, GH - margin):
+                text[row * GW:row * GW + margin] = text[(row + 1) * GW - margin:(row + 1) * GW] = b'0' * margin
+            out.append(int(bytes(text), 2))
+    return tuple(out)
 
 
 def dhash(gray):
@@ -88,35 +106,96 @@ def dhash(gray):
 
 # ---- finding breaks ----
 
+def often(maps, need):
+    """Bits set in at least `need` of the bitmaps. Counts are kept as binary digit planes."""
+    digits = []
+    for carry in maps:
+        for i, plane in enumerate(digits):
+            digits[i], carry = plane ^ carry, plane & carry
+            if not carry:
+                break
+        if carry:
+            digits.append(carry)
+    if need >= 1 << len(digits):
+        return 0
+    more, equal = 0, (1 << BITS) - 1
+    for i in range(len(digits) - 1, -1, -1):
+        if need >> i & 1:
+            equal &= digits[i]
+        else:
+            more |= equal & digits[i]
+            equal &= ~digits[i]
+    return more | equal
+
+
+COLUMN = int(('1' + '0' * (GW - 1)) * GH, 2)
+ROW = (1 << GW) - 1
+
+
+def drop_lines(mask, vertical):
+    """Letterbox and banner lines are long and straight; a logo is not."""
+    for i in range(GW if vertical else GH):
+        line = COLUMN >> i if vertical else ROW << (GW * i)
+        if bin(mask & line).count('1') > 0.12 * (GH if vertical else GW):
+            mask &= ~line
+    return mask
+
+
+def graphic_shown(edges):
+    """For each second, the share of the on-screen graphic showing. None where there is none."""
+    out, n = [None] * len(edges), len(edges)
+    for at in range(0, n, STEP):
+        low = max(0, min(at + STEP // 2 - WINDOW // 2, n - WINDOW))
+        sample = edges[low:low + WINDOW:3]
+        need = max(1, -int(-STEADY * len(sample) // 1))
+        masks = [drop_lines(often((e[k] for e in sample), need), k % 2 == 0) for k in range(4)]
+        size = sum(bin(m).count('1') for m in masks)
+        if size < MIN_PIXELS:
+            continue
+        for i in range(at, min(at + STEP, n)):
+            out[i] = sum(bin(e & m).count('1') for e, m in zip(edges[i], masks)) / size
+    return out
+
+
+def gone_spans(shown, reach=4):
+    """[start, end] seconds where the graphic is gone, smoothed over 9 seconds."""
+    values = [1.0 if v is None else v for v in shown]
+    spans, i, n = [], 0, len(values)
+    low = [sorted(values[max(0, k - reach):k + reach + 1])[len(values[max(0, k - reach):k + reach + 1]) // 2] < GONE
+           for k in range(n)]
+    while i < n:
+        j = i
+        while j < n and low[j] == low[i]:
+            j += 1
+        if low[i]:
+            if spans and i - spans[-1][1] <= JOIN:
+                spans[-1][1] = j
+            else:
+                spans.append([i, j])
+        i = j
+    return [s for s in spans if s[1] - s[0] >= SHORTEST_BREAK]
+
+
 def boundaries(black, silence, slack=0.3):
-    """Times where the picture is black and the sound silent at once."""
-    out = []
-    for a, b in black:
-        for c, d in silence:
+    """Times where a black (or cut) stretch and a silent one meet."""
+    out, first = [], 0
+    for a, b in sorted(black):
+        while first < len(silence) and silence[first][1] + slack < a:
+            first += 1
+        if first < len(silence):
+            c, d = silence[first]
             lo, hi = max(a, c - slack), min(b, d + slack)
             if lo <= hi:
                 mid = (lo + hi) / 2
                 if not out or mid - out[-1] > 1:
                     out.append(mid)
-                break
     return out
 
 
-def bug_presence(edges):
-    """For each sample, whether the persistent on-screen graphic shows. None if there is none."""
-    sample = edges[::max(1, len(edges) // 1500)]
-    need = BUG_SHARE * len(sample)
-    mask = bytes(1 if column.count(1) >= need else 0 for column in zip(*sample))
-    pixels = mask.count(1)
-    if pixels < BUG_MIN_PIXELS:
-        return None
-    wanted = int.from_bytes(mask, 'big')
-    return [bin(int.from_bytes(e, 'big') & wanted).count('1') >= 0.6 * pixels for e in edges]
-
-
-def share(presence, a, b):
-    part = presence[int((a + 0.5) * FPS):max(int((b - 0.5) * FPS), int((a + 0.5) * FPS) + 1)]
-    return sum(part) / len(part) if part else 0.0
+def cuts(hashes):
+    """Moments the whole picture changes, as tiny stretches."""
+    return [(i / FPS, i / FPS) for i in range(1, len(hashes))
+            if (x := hashes[i - 1]) is None or (y := hashes[i]) is None or bin(x ^ y).count('1') > 18]
 
 
 def is_spot(length):
@@ -151,28 +230,25 @@ def spot_chains(marks):
     return chains
 
 
-def find_breaks(marks, presence, known=lambda a, b: False):
-    """[{start, end, sure, spots}]. presence is None when the recording has no steady graphic."""
+def find_breaks(shown, marks):
+    """[{start, end, confidence, spots}] from the graphic, lined up with sound and picture cuts."""
     breaks = []
-    for chain in spot_chains(marks):
-        runs = [[]]
-        for a, b in chain:
-            if presence is None or known(a, b) or share(presence, a, b) < 0.3:
-                runs[-1].append((a, b))
-            else:
-                runs.append([])
-        for run in runs:
-            if not run:
-                continue
-            start, end = run[0][0], run[-1][1]
-            seen = sum(known(a, b) for a, b in run)
-            if end - start < 29 or end - start > LONGEST_BREAK:
-                continue
-            sure = (presence is not None and len(run) >= 2 and end - start >= 44) or seen * 2 >= len(run)
-            if not sure and presence is None and not (len(run) >= 3 and end - start >= 59):
-                continue
-            breaks.append(dict(start=round(start, 2), end=round(end, 2), sure=bool(sure),
-                               spots=[(round(a, 2), round(b, 2)) for a, b in run]))
+    if all(v is None for v in shown):
+        # no graphic to go by: only long runs of standard spots, and never trusted
+        for chain in spot_chains(marks):
+            if len(chain) >= 3 and chain[-1][1] - chain[0][0] >= 59:
+                breaks.append(dict(start=round(chain[0][0], 2), end=round(chain[-1][1], 2),
+                                   confidence=0.4, spots=chain))
+        return breaks
+    for a, b in gone_spans(shown):
+        near = [m for m in marks if a - 4 <= m <= b + 1]
+        start = next((m for m in near if abs(m - a) <= 4), a + 1)
+        end = next((m for m in reversed(near) if b - 2 * TRIM_END <= m <= b - 1), b - TRIM_END)
+        spots = [s for chain in spot_chains(near) for s in chain]
+        covered = sum(y - x for x, y in spots)
+        breaks.append(dict(start=round(start, 2), end=round(end, 2),
+                           confidence=0.9 if covered >= 0.5 * (end - start) else 0.7,
+                           spots=[(round(x, 2), round(y, 2)) for x, y in spots]))
     return breaks
 
 
@@ -182,18 +258,39 @@ def fingerprint(hashes, a, b):
     return hashes[int((a + 0.25) * FPS):int((b - 0.25) * FPS)]
 
 
-def same_ad(x, y):
-    """Compare two hash lists, allowing them to start up to a second apart."""
-    if abs(len(x) - len(y)) > FPS * 1.5:
-        return False
-    for shift in range(-FPS, FPS + 1):
-        pairs = [(a, b) for a, b in zip(x[max(0, shift):], y[max(0, -shift):]) if a is not None and b is not None]
-        if len(pairs) >= 0.6 * min(len(x), len(y)):
-            # most frames must agree, so one shared end card is not enough
-            close = sum(bin(a ^ b).count('1') <= MATCH_BITS for a, b in pairs)
-            if close >= 0.75 * len(pairs):
-                return True
-    return False
+def quarters(value):
+    """A hash in four labelled pieces: two near-identical hashes almost always share one."""
+    return [(k, value >> (16 * k) & 0xFFFF) for k in range(4)]
+
+
+class Index:
+    """Finds the stored commercial that shares most of a spot's picture, however either was split."""
+    def __init__(self):
+        self.ads, self.where = {}, {}
+
+    def add(self, ad, print_):
+        self.ads[ad] = print_
+        for at, value in enumerate(print_):
+            if value is not None:
+                for key in quarters(value):
+                    self.where.setdefault(key, []).append((ad, at))
+
+    def find(self, print_):
+        votes = collections.Counter()
+        for i, value in enumerate(print_):
+            if value is not None:
+                votes.update({(ad, at - i) for key in quarters(value) for ad, at in self.where.get(key, ())})
+        usable = sum(v is not None for v in print_)
+        need = max(FPS * 8, usable / 2)
+        best = None
+        for (ad, shift), _ in votes.most_common(20):
+            other = self.ads[ad]
+            close = sum(1 for i, v in enumerate(print_)
+                        if v is not None and 0 <= i + shift < len(other) and other[i + shift] is not None
+                        and bin(v ^ other[i + shift]).count('1') <= MATCH_BITS)
+            if close >= need and (best is None or close > best[0]):
+                best = (close, ad)
+        return best and best[1]
 
 
 class Catalog:
@@ -205,28 +302,16 @@ class Catalog:
             CREATE TABLE IF NOT EXISTS ads(id INTEGER PRIMARY KEY, seconds REAL, hashes TEXT, clip TEXT, first_seen TEXT);
             CREATE TABLE IF NOT EXISTS airings(ad_id INTEGER, recording TEXT, offset REAL, aired_at TEXT,
                 channel TEXT, UNIQUE(recording, offset));''')
-        self.ads = [(i, s, json.loads(h)) for i, s, h in self.db.execute('SELECT id, seconds, hashes FROM ads')]
-        self.earlier = []
+        self.index = Index()
+        for ad, hashes in self.db.execute('SELECT id, hashes FROM ads'):
+            self.index.add(ad, json.loads(hashes))
 
     def forget(self, recording):
         """Running a recording again replaces its airings instead of doubling them."""
-        self.earlier = [r[0] for r in self.db.execute('SELECT ad_id FROM airings WHERE recording=?', (recording,))]
         self.db.execute('DELETE FROM airings WHERE recording=?', (recording,))
 
-    def heard_elsewhere(self, print_, seconds):
-        """Seen airing in another recording: evidence that a spot really is a commercial."""
-        found = self.match(print_, seconds)
-        return found is not None and bool(
-            self.db.execute('SELECT 1 FROM airings WHERE ad_id=? LIMIT 1', (found,)).fetchone())
-
-    def match(self, print_, seconds):
-        for ad, length, other in self.ads:
-            if abs(length - seconds) <= 1.5 and same_ad(print_, other):
-                return ad
-        return None
-
     def add(self, print_, seconds, first_seen, video, start):
-        ad = self.match(print_, seconds)
+        ad = self.index.find(print_)
         if ad is not None:
             return ad, False
         ad = self.db.execute('INSERT INTO ads(seconds, hashes, first_seen) VALUES(?,?,?)',
@@ -237,7 +322,7 @@ class Catalog:
                 '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-pix_fmt', 'yuv420p',
                 '-c:a', 'aac', '-b:a', '96k', str(self.folder / clip)], check=True, creationflags=FLAGS, timeout=600)
         self.db.execute('UPDATE ads SET clip=? WHERE id=?', (clip, ad))
-        self.ads.append((ad, seconds, print_))
+        self.index.add(ad, print_)
         return ad, True
 
     def log(self, ad, recording, offset, aired_at, channel):
@@ -247,7 +332,7 @@ class Catalog:
 
 # ---- one recording ----
 
-VERSION = 'commercials 1'
+VERSION = 'commercials 2'
 
 
 def local(stamp):
@@ -307,11 +392,11 @@ def process(video, library, channel=None):
     new, logged = 0, 0
     with catalog.db:
         catalog.forget(recording)
-        breaks = find_breaks(boundaries(black, silence), bug_presence(edges),
-                             lambda a, b: catalog.heard_elsewhere(fingerprint(hashes, a, b), b - a))
+        marked = boundaries(black + cuts(hashes), silence)
+        breaks = find_breaks(graphic_shown(edges), marked)
         for br in breaks:
             br['ids'] = []
-            if not br['sure']:
+            if br['confidence'] < 0.5:
                 continue
             for a, b in br['spots']:
                 aired = (start + dt.timedelta(seconds=a)).isoformat(timespec='seconds') if start else None
@@ -324,7 +409,7 @@ def process(video, library, channel=None):
                 new += fresh
                 logged += 1
     catalog.db.close()
-    marks = [dict(start=br['start'], end=br['end'], confidence=0.9 if br['sure'] else 0.4, id=None,
+    marks = [dict(start=br['start'], end=br['end'], confidence=br['confidence'], id=None,
                   ads=br['ids']) for br in breaks]
     body = dict(version=1, source=video.name, tool=VERSION, complete=info['complete'], marks=marks)
     if info['recorder']:
@@ -334,7 +419,7 @@ def process(video, library, channel=None):
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(body, indent=2), encoding='utf8')
     video.with_suffix('.edl').write_text(
-        ''.join(f"{br['start']:.2f}\t{br['end']:.2f}\t3\n" for br in breaks if br['sure']), encoding='utf8')
+        ''.join(f"{br['start']:.2f}\t{br['end']:.2f}\t3\n" for br in breaks if br['confidence'] >= 0.5), encoding='utf8')
     return dict(recording=recording, channel=channel, breaks=breaks, airings=logged, new_commercials=new, marks=out)
 
 
@@ -348,6 +433,6 @@ if __name__ == '__main__':
     if hasattr(os, 'nice'):
         os.nice(10)
     r = process(a.video, Path(a.library) / 'commercials', a.channel)
-    sure = [b for b in r['breaks'] if b['sure']]
+    sure = [b for b in r['breaks'] if b['confidence'] >= 0.5]
     print(f"{len(sure)} breaks marked ({sum(b['end'] - b['start'] for b in sure) / 60:.1f} min), "
           f"{len(r['breaks']) - len(sure)} unsure, {r['airings']} airings, {r['new_commercials']} new commercials")
