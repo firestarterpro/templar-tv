@@ -27,7 +27,8 @@ Android key codes, each acting on press, on any layer of the player:
 
 | Key | Code | Does |
 |---|---|---|
-| MEDIA_STEP_BACKWARD / FORWARD | 275 / 274 | One frame, pauses first |
+| MEDIA_STEP_BACKWARD / FORWARD | 275 / 274 | One frame, pauses first. The Streamer's remote service drops both |
+| ZOOM_OUT / ZOOM_IN | 169 / 168 | The same, for remotes that go through that service |
 | MEDIA_SKIP_BACKWARD / FORWARD | 273 / 272 | One step of the current size |
 | F1 to F6 | 131 to 136 | Fixed jumps: -15, -5, -1, +1, +5, +15 s |
 | F7 to F11 | 137 to 141 | Speed 0.1x, 0.25x, 0.5x, 1x, 2x |

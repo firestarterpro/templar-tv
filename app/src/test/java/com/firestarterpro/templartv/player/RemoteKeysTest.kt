@@ -21,6 +21,8 @@ import android.view.KeyEvent.KEYCODE_PROG_GREEN
 import android.view.KeyEvent.KEYCODE_PROG_RED
 import android.view.KeyEvent.KEYCODE_PROG_YELLOW
 import android.view.KeyEvent.KEYCODE_VOLUME_UP
+import android.view.KeyEvent.KEYCODE_ZOOM_IN
+import android.view.KeyEvent.KEYCODE_ZOOM_OUT
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -83,6 +85,8 @@ class RemoteKeysTest {
         for (layer in Layer.entries) {
             assertEquals(RemoteAction.StepFrame(true) to null, tap(KEYCODE_MEDIA_STEP_FORWARD, layer))
             assertEquals(RemoteAction.StepFrame(false) to null, tap(KEYCODE_MEDIA_STEP_BACKWARD, layer))
+            assertEquals(RemoteAction.StepFrame(true) to null, tap(KEYCODE_ZOOM_IN, layer))
+            assertEquals(RemoteAction.StepFrame(false) to null, tap(KEYCODE_ZOOM_OUT, layer))
             assertEquals(RemoteAction.SkipForward to null, tap(KEYCODE_MEDIA_SKIP_FORWARD, layer))
             assertEquals(RemoteAction.SkipBack to null, tap(KEYCODE_MEDIA_SKIP_BACKWARD, layer))
             assertEquals(RemoteAction.ChangeStep to null, tap(KEYCODE_PROG_RED, layer))

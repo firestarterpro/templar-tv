@@ -70,6 +70,7 @@ class RemoteKeys {
             KeyEvent.KEYCODE_MEDIA_NEXT -> RemoteAction.Next
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> RemoteAction.Previous
             KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD, KeyEvent.KEYCODE_MEDIA_STEP_FORWARD,
+            KeyEvent.KEYCODE_ZOOM_OUT, KeyEvent.KEYCODE_ZOOM_IN,
             KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD,
             in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F6 -> oneStep(keyCode)
             // No remote for this TV has colour buttons, so the tablet remote uses their codes.
@@ -127,8 +128,9 @@ class RemoteKeys {
 
     /** Keys for a jog wheel and fixed step buttons: each press counts at once, without waiting to see if it is held. */
     private fun oneStep(keyCode: Int): RemoteAction? = when (keyCode) {
-        KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD -> RemoteAction.StepFrame(forward = false)
-        KeyEvent.KEYCODE_MEDIA_STEP_FORWARD -> RemoteAction.StepFrame(forward = true)
+        // The Streamer's remote service drops the two MEDIA_STEP keys, so the tablet sends the zoom keys.
+        KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD, KeyEvent.KEYCODE_ZOOM_OUT -> RemoteAction.StepFrame(forward = false)
+        KeyEvent.KEYCODE_MEDIA_STEP_FORWARD, KeyEvent.KEYCODE_ZOOM_IN -> RemoteAction.StepFrame(forward = true)
         KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> RemoteAction.SkipBack
         KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> RemoteAction.SkipForward
         in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F6 -> RemoteAction.SkipBy(FIXED_STEPS[keyCode - KeyEvent.KEYCODE_F1])
