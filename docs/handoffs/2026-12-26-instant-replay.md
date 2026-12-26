@@ -1,6 +1,6 @@
 # 2026-12-26 Instant replay and small steps
 
-Last updated: 2026-12-26 01:40 CST
+Last updated: 2026-12-26 02:30 CST
 
 Approved by the owner 2026-12-26 01:32 CST, together with the tablet layout. Saving clips and zoom were dropped by the owner.
 
@@ -23,15 +23,15 @@ How far replay goes back (5 to 30 s) and the slow speed are in the gear menu.
 
 ## Keys for the tablet and the watch
 
-Android key codes, each acting on press, on any layer of the player:
+The Streamer's remote service passes on only F1 to F12 and the four colour buttons of these. Android key codes, each acting on press, on any layer of the player:
 
 | Key | Code | Does |
 |---|---|---|
-| MEDIA_STEP_BACKWARD / FORWARD | 275 / 274 | One frame, pauses first |
-| MEDIA_SKIP_BACKWARD / FORWARD | 273 / 272 | One step of the current size |
+| MEDIA_STEP_BACKWARD / FORWARD | 275 / 274 | One frame, pauses first. The Streamer's remote service drops both |
+| PROG_RED / F12 | 183 / 142 | The same, for the tablet and watch, which go through that service |
+| MEDIA_SKIP_BACKWARD / FORWARD | 273 / 272 | One step of the current size. Not usable from the tablet either |
 | F1 to F6 | 131 to 136 | Fixed jumps: -15, -5, -1, +1, +5, +15 s |
 | F7 to F11 | 137 to 141 | Speed 0.1x, 0.25x, 0.5x, 1x, 2x |
-| PROG_RED | 183 | Next step size |
 | PROG_GREEN | 184 | Slow motion on or off |
 | PROG_YELLOW | 185 | Instant replay |
 | PROG_BLUE | 186 | A-B repeat: set A, set B, off |
@@ -54,7 +54,12 @@ mediacollege.com/video/production/vt/slow-motion-replay.html
   opens it again and keeps the sound at 0.5x and 0.75x; at 0.25x and 0.1x that sound is muted too.
 - The player keeps the last 5 s in memory for steps back. It counts towards the same limit as before.
 
-## Not known until used on the TV
+## Checked on the TV (2026-12-26, a2f568b, over adb, on a movie)
 
-Speed of single steps (long gaps between key frames make steps back slower), and whether the Streamer passes all the keys above on.
+- Every key in both tables works. A single frame takes about 0.4 s, ten forward and ten back end on the same picture.
+- Instant replay returns to normal speed by itself. The button row fits on the screen. No crash.
+- Not checked: holding a button in 1-frame mode (adb can't hold one) and Dolby sound in a replay (no movie or episode has it).
+- Found and fixed afterwards, not yet installed: a video left with Home came back instead of the next one picked.
+- Found, seen once, not fixed: after closing Settings with Back, the home screen can lose its highlight until Home is pressed.
+
 Rollback: turn off Settings > Features > "New player controls", or install the saved APK from before.
