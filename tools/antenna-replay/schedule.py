@@ -24,6 +24,7 @@ overrides.json: {"skip": ["<game id>"], "channel": {"<game id>": "29.1"}}
 import datetime as dt, json, os, shlex, subprocess, sys, time, urllib.request
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from game_length import GAME_MINUTES
 
 ROOT = Path(__file__).resolve().parent
 FEED = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/dal/schedule'
@@ -34,7 +35,7 @@ EXCLUSIVE = {'ESPN', 'Prime Video', 'NBCSN', 'Peacock'}
 STATE = Path(os.getenv('ANTENNA_STATE') or ROOT / 'schedule-state')
 LIBRARY = Path(os.getenv('ANTENNA_LIBRARY') or ROOT / 'Recordings')
 EARLY = dt.timedelta(minutes=int(os.getenv('ANTENNA_EARLY_MIN', '5')))
-LENGTH = dt.timedelta(minutes=int(os.getenv('ANTENNA_GAME_MIN', '210')))
+LENGTH = dt.timedelta(minutes=GAME_MINUTES)
 CENTRAL = ZoneInfo('America/Chicago')
 REFRESH = dt.timedelta(hours=3)
 TILES = Path(os.getenv('ANTENNA_TILES') or ROOT / 'tiles')
