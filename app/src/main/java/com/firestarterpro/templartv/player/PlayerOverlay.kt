@@ -26,7 +26,7 @@ import android.widget.TextView
 import com.firestarterpro.templartv.R
 import com.firestarterpro.templartv.jellyfin.ResumeQuestion
 
-enum class PlayerButton { SKIP_INTRO, PREVIOUS, BACK, PLAY, FORWARD, NEXT, REPLAY, AB, SLOW, QUEUE, SETTINGS }
+enum class PlayerButton { SKIP_BREAK, SKIP_INTRO, PREVIOUS, BACK, PLAY, FORWARD, NEXT, REPLAY, AB, SLOW, QUEUE, SETTINGS }
 
 /**
  * Everything drawn over the picture: title, time bar, buttons, the side panel and short messages.
@@ -124,17 +124,25 @@ class PlayerOverlay(context: Context, private val host: Host) : FrameLayout(cont
         (buttons[PlayerButton.FORWARD] as TextView).text = if (frame) "+1 f" else "+${settings.forwardSec} s"
     }
 
-    fun setButtons(hasQueue: Boolean, ab: AbState, slow: Boolean, skipIntro: Boolean) {
+    fun setButtons(hasQueue: Boolean, ab: AbState, slow: Boolean, skipIntro: Boolean, skipBreak: Boolean = false) {
         for (b in listOf(PlayerButton.PREVIOUS, PlayerButton.NEXT, PlayerButton.QUEUE)) buttons.getValue(b).visibility = if (hasQueue) VISIBLE else GONE
         (buttons[PlayerButton.AB] as TextView).text = when (ab) { AbState.OFF -> "A-B"; AbState.A_SET -> "A set"; AbState.ON -> "A-B on" }
         (buttons[PlayerButton.SLOW] as TextView).text = if (slow) "Slow on" else "Slow"
         // The row has no room for both.
-        buttons.getValue(PlayerButton.REPLAY).visibility = if (skipIntro) GONE else VISIBLE
-        val intro = buttons.getValue(PlayerButton.SKIP_INTRO)
-        val hadFocus = intro.hasFocus()
-        intro.visibility = if (skipIntro) VISIBLE else GONE
-        if (!skipIntro && hadFocus) buttons.getValue(PlayerButton.PLAY).requestFocus()
+        buttons.getValue(PlayerButton.REPLAY).visibility = if (skipIntro || skipBreak) GONE else VISIBLE
+        offer(PlayerButton.SKIP_INTRO, skipIntro)
+        offer(PlayerButton.SKIP_BREAK, skipBreak)
     }
+
+    private fun offer(id: PlayerButton, show: Boolean) {
+        val button = buttons.getValue(id)
+        val hadFocus = button.hasFocus()
+        button.visibility = if (show) VISIBLE else GONE
+        if (!show && hadFocus) buttons.getValue(PlayerButton.PLAY).requestFocus()
+    }
+
+    /** Whether the controls are up with [id] picked. */
+    fun isChosen(id: PlayerButton) = layer == Layer.CONTROLS && buttons.getValue(id).hasFocus()
 
     /** [durationMs] is 0 while the length isn't known. */
     fun setTime(positionMs: Long, durationMs: Long, bufferedMs: Long) {
@@ -294,6 +302,7 @@ class PlayerOverlay(context: Context, private val host: Host) : FrameLayout(cont
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(18), dp(9), dp(18), dp(9))
         }
+        add(PlayerButton.SKIP_BREAK, words("Skip commercials").apply { visibility = GONE })
         add(PlayerButton.SKIP_INTRO, words("Skip intro").apply { visibility = GONE })
         add(PlayerButton.PREVIOUS, icon(R.drawable.ic_player_previous, "Previous"))
         add(PlayerButton.BACK, words("−10 s"))

@@ -21,3 +21,9 @@
 
 ## Rollback
 - Revert the PR, or reinstall the previous APK.
+
+## Skip commercials button (added the same day)
+- The recorder side (PR 42) writes `<video name>.commercials.srt` beside the published video, one cue per break. Jellyfin lists it as an external subtitle; the app fetches it every 30 s while a video plays and never shows it as a subtitle.
+- In a break the button comes up once, already chosen (OK, or the Dialpad's play button). Nothing is skipped by itself.
+- Needs the new player controls (on by default).
+- Not checked against the real server, including whether Jellyfin serves a fresh copy of the file as it is rewritten. A missing list means no button.

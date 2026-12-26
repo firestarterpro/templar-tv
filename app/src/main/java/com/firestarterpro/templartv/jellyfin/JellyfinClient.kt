@@ -1,6 +1,7 @@
 package com.firestarterpro.templartv.jellyfin
 
 import android.content.Context
+import com.firestarterpro.templartv.player.Breaks
 import com.firestarterpro.templartv.player.Marker
 import com.firestarterpro.templartv.player.Markers
 import com.firestarterpro.templartv.player.PlayerInfo
@@ -205,6 +206,24 @@ object JellyfinClient {
     /** Chapters of a video, and which show it belongs to. */
     suspend fun playerInfo(config: JellyfinConfig, itemId: String): Result<PlayerInfo> = withContext(Dispatchers.IO) {
         runCatching { Markers.info(JSONObject(get("${config.serverUrl}/Items/$itemId?userId=${userId(config)}", config.apiKey))) }
+    }
+
+    /** The commercial breaks listed for a recording, or null when the server has no list for it. */
+    suspend fun breaks(config: JellyfinConfig, itemId: String): Result<List<Marker>?> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = config.serverUrl
+            val item = JSONObject(get("$base/Items/$itemId?userId=${userId(config)}", config.apiKey))
+            val track = Breaks.track(item) ?: return@runCatching null
+            Breaks.parse(get("$base/Videos/$itemId/${track.sourceId}/Subtitles/${track.index}/Stream.srt", config.apiKey))
+        }
+    }
+
+    /** Asks the server to look at one item again, so a file added beside it gets listed. */
+    suspend fun refreshItem(config: JellyfinConfig, itemId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            request("POST", "${config.serverUrl}/Items/$itemId/Refresh", config.apiKey, null)
+            Unit
+        }
     }
 
     /** Where the intro is, or null when the server doesn't know. */

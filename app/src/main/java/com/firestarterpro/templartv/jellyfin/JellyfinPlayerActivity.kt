@@ -71,6 +71,8 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
     /** Set while a video plays: it may be a recording that is still being made. */
     private var growing: GrowingRecording? = null
     private var following: Job? = null
+    /** Videos the server has been asked to look at again because they had no commercial list. */
+    private val askedForBreaks = HashSet<String>()
     /** It paused only because it reached the end the player knew of, so more of it plays on. */
     private var stoppedAtKnownEnd = false
 
@@ -285,6 +287,7 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
         val position = p.currentPosition.coerceAtLeast(0L)
         val playOn = p.playWhenReady || stoppedAtKnownEnd
         tail.extended()
+        controls?.refreshBreaks()
         p.setMediaItem(item, position)
         p.playWhenReady = playOn
         p.prepare()
@@ -366,6 +369,16 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
             val info = JellyfinClient.playerInfo(config, itemId).getOrNull() ?: PlayerInfo()
             val intro = JellyfinClient.intro(config, itemId).getOrNull()
             done(info, intro)
+        }
+    }
+
+    override fun loadBreaks(itemId: String, done: (List<Marker>) -> Unit) {
+        val config = JellyfinConfig(this)
+        uiScope.launch {
+            // A failed request keeps what was known.
+            JellyfinClient.breaks(config, itemId).onSuccess {
+                if (it != null) done(it) else if (askedForBreaks.add(itemId)) JellyfinClient.refreshItem(config, itemId)
+            }
         }
     }
 

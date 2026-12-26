@@ -54,6 +54,9 @@ class PlayerControls(
         fun retry()
         fun leave()
         fun loadInfo(itemId: String, done: (PlayerInfo, Marker?) -> Unit)
+
+        /** [done] is only called when the server has a list of commercial breaks for this video. */
+        fun loadBreaks(itemId: String, done: (List<Marker>) -> Unit)
     }
 
     val overlay = PlayerOverlay(activity, this)
@@ -87,6 +90,10 @@ class PlayerControls(
     private var info = PlayerInfo()
     private var intro: Marker? = null
     private var introOffered = false
+    private var breaks = emptyList<Marker>()
+    private var breaksAskedAt = 0L
+    /** Start of the last break the button came up for by itself. */
+    private var breakOffered = -1L
     private var appliedShow = ""
     private var scrub: HoldScrub? = null
     private var scrubSince = 0L
@@ -197,6 +204,8 @@ class PlayerControls(
         info = PlayerInfo()
         intro = null
         introOffered = false
+        breaks = emptyList()
+        breakOffered = -1L
         stoppedAtEnd = false
         decodingFailed = false
         overlay.setTitle(queue.titles.getOrNull(index).orEmpty())
@@ -207,6 +216,7 @@ class PlayerControls(
         overlay.refreshPage()
         val id = itemId
         if (id.isEmpty() || kind == PlayKind.MUSIC) return
+        refreshBreaks()
         owner.loadInfo(id) { loaded, foundIntro ->
             if (id != itemId) return@loadInfo
             info = loaded
@@ -215,6 +225,15 @@ class PlayerControls(
             redraw()
             overlay.refreshPage()
         }
+    }
+
+    /** The list grows while a game is still being recorded. */
+    fun refreshBreaks() {
+        breaksAskedAt = SystemClock.uptimeMillis()
+        val id = itemId
+        // Only recordings have a list, and those are plain videos.
+        if (id.isEmpty() || queue.types.getOrNull(index) != "Video") return
+        owner.loadBreaks(id) { if (id == itemId) breaks = it }
     }
 
     /** The player is about to be released. */
@@ -278,7 +297,9 @@ class PlayerControls(
         } else if (event.action == KeyEvent.ACTION_UP) {
             dialpad.up(event.keyCode, event.isCanceled)?.let {
                 handler.removeCallbacks(dialpadHold)
-                perform(it)
+                val p = player
+                if (it == RemoteAction.TogglePlay && p != null && overlay.isChosen(PlayerButton.SKIP_BREAK)) skipBreak(p)
+                else perform(it)
             }
         }
         return true
@@ -554,6 +575,8 @@ class PlayerControls(
             overlay.say("Sleep timer: paused", LONG_MESSAGE_MS)
         }
         offerIntro(position)
+        offerBreakSkip(position)
+        if (SystemClock.uptimeMillis() - breaksAskedAt >= BREAKS_EVERY_MS) refreshBreaks()
         if (stats) overlay.setStats(statsText(p))
     }
 
@@ -564,10 +587,32 @@ class PlayerControls(
     private fun offerIntro(position: Long) {
         if (intro == null) return
         val inside = inIntro(position)
-        overlay.setButtons(queue.ids.size > 1, ab.state, speed == prefs.slowSpeed, inside)
+        overlay.setButtons(queue.ids.size > 1, ab.state, speed == prefs.slowSpeed, inside, breakAt(position) != null)
         if (!inside || introOffered || overlay.layer != Layer.HIDDEN) return
         introOffered = true
         overlay.showControls(PlayerButton.SKIP_INTRO)
+    }
+
+    private fun breakAt(position: Long) = if (owner.canSeekNow()) Breaks.at(breaks, position) else null
+
+    /** Like the intro: once per break the button comes up by itself, so OK skips it. */
+    private fun offerBreakSkip(position: Long) {
+        if (breaks.isEmpty()) return
+        val inside = breakAt(position)
+        overlay.setButtons(queue.ids.size > 1, ab.state, speed == prefs.slowSpeed, inIntro(position), inside != null)
+        if (inside == null || inside.startMs == breakOffered || overlay.layer != Layer.HIDDEN) return
+        breakOffered = inside.startMs
+        overlay.showControls(PlayerButton.SKIP_BREAK)
+    }
+
+    private fun skipBreak(p: ExoPlayer) {
+        val inside = breakAt(p.currentPosition) ?: return
+        if (!canJump(p)) return
+        frames.moved()
+        p.seekTo(inside.endMs.coerceAtMost(lastSpot(p, p.currentPosition)))
+        overlay.hideAll()
+        overlay.peek()
+        overlay.say("Skipped commercials")
     }
 
     // ---- overlay buttons and menu ----
@@ -575,6 +620,7 @@ class PlayerControls(
     override fun onButton(button: PlayerButton) {
         val p = player ?: return
         when (button) {
+            PlayerButton.SKIP_BREAK -> skipBreak(p)
             PlayerButton.SKIP_INTRO -> intro?.let { p.seekTo(it.endMs); overlay.hideAll() }
             PlayerButton.PREVIOUS -> previous(p)
             PlayerButton.BACK -> skip(p, forward = false)
@@ -653,7 +699,10 @@ class PlayerControls(
 
     private fun redraw() {
         val p = player
-        overlay.setButtons(queue.ids.size > 1, ab.state, speed == prefs.slowSpeed, p != null && inIntro(p.currentPosition))
+        overlay.setButtons(
+            queue.ids.size > 1, ab.state, speed == prefs.slowSpeed,
+            p != null && inIntro(p.currentPosition), p != null && breakAt(p.currentPosition) != null,
+        )
         overlay.setMarks(info.chapters, ab)
     }
 
@@ -909,6 +958,7 @@ class PlayerControls(
 
     private companion object {
         const val TICK_MS = 250L
+        const val BREAKS_EVERY_MS = 30_000L
         const val SCRUB_TICK_MS = 50L
         /** At this speed and below, Dolby and DTS sound is off instead of slowed. */
         const val QUIET_SPEED = 0.25f
