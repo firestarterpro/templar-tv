@@ -21,8 +21,7 @@ import android.view.KeyEvent.KEYCODE_PROG_GREEN
 import android.view.KeyEvent.KEYCODE_PROG_RED
 import android.view.KeyEvent.KEYCODE_PROG_YELLOW
 import android.view.KeyEvent.KEYCODE_VOLUME_UP
-import android.view.KeyEvent.KEYCODE_ZOOM_IN
-import android.view.KeyEvent.KEYCODE_ZOOM_OUT
+import android.view.KeyEvent.KEYCODE_F12
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -85,11 +84,10 @@ class RemoteKeysTest {
         for (layer in Layer.entries) {
             assertEquals(RemoteAction.StepFrame(true) to null, tap(KEYCODE_MEDIA_STEP_FORWARD, layer))
             assertEquals(RemoteAction.StepFrame(false) to null, tap(KEYCODE_MEDIA_STEP_BACKWARD, layer))
-            assertEquals(RemoteAction.StepFrame(true) to null, tap(KEYCODE_ZOOM_IN, layer))
-            assertEquals(RemoteAction.StepFrame(false) to null, tap(KEYCODE_ZOOM_OUT, layer))
+            assertEquals(RemoteAction.StepFrame(true) to null, tap(KEYCODE_F12, layer))
+            assertEquals(RemoteAction.StepFrame(false) to null, tap(KEYCODE_PROG_RED, layer))
             assertEquals(RemoteAction.SkipForward to null, tap(KEYCODE_MEDIA_SKIP_FORWARD, layer))
             assertEquals(RemoteAction.SkipBack to null, tap(KEYCODE_MEDIA_SKIP_BACKWARD, layer))
-            assertEquals(RemoteAction.ChangeStep to null, tap(KEYCODE_PROG_RED, layer))
             assertEquals(listOf(-15, -5, -1, 1, 5, 15), (KEYCODE_F1..KEYCODE_F6).map { (tap(it, layer).first as RemoteAction.SkipBy).seconds })
             assertEquals(listOf(0.1f, 0.25f, 0.5f, 1f, 2f), (KEYCODE_F7..KEYCODE_F11).map { (tap(it, layer).first as RemoteAction.SetSpeed).speed })
             assertEquals(RemoteAction.ToggleSlow to null, tap(KEYCODE_PROG_GREEN, layer))

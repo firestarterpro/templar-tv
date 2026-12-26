@@ -23,16 +23,15 @@ How far replay goes back (5 to 30 s) and the slow speed are in the gear menu.
 
 ## Keys for the tablet and the watch
 
-Android key codes, each acting on press, on any layer of the player:
+The Streamer's remote service passes on only F1 to F12 and the four colour buttons of these. Android key codes, each acting on press, on any layer of the player:
 
 | Key | Code | Does |
 |---|---|---|
 | MEDIA_STEP_BACKWARD / FORWARD | 275 / 274 | One frame, pauses first. The Streamer's remote service drops both |
-| ZOOM_OUT / ZOOM_IN | 169 / 168 | The same, for remotes that go through that service |
-| MEDIA_SKIP_BACKWARD / FORWARD | 273 / 272 | One step of the current size |
+| PROG_RED / F12 | 183 / 142 | The same, for the tablet and watch, which go through that service |
+| MEDIA_SKIP_BACKWARD / FORWARD | 273 / 272 | One step of the current size. Not usable from the tablet either |
 | F1 to F6 | 131 to 136 | Fixed jumps: -15, -5, -1, +1, +5, +15 s |
 | F7 to F11 | 137 to 141 | Speed 0.1x, 0.25x, 0.5x, 1x, 2x |
-| PROG_RED | 183 | Next step size |
 | PROG_GREEN | 184 | Slow motion on or off |
 | PROG_YELLOW | 185 | Instant replay |
 | PROG_BLUE | 186 | A-B repeat: set A, set B, off |
