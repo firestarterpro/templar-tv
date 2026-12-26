@@ -351,6 +351,9 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
                     fresh = None
             # The TV may finish a short last file and loop while this one is still being closed,
             # so an unread next file always comes first.
+            # The TV only logs its position once it loops, so a first position far behind ours means loop 2.
+            if lap == 1 and not head.laps and head.end is not None and head.end < total - min(SUB // 16, total // 4):
+                head.laps = 1
             if not fresh and lap == 1 and holder and not data and idle >= 5 and head.laps and 0 in begins:
                 try:
                     drain(holder)
