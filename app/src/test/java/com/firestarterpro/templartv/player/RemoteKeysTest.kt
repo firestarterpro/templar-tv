@@ -6,8 +6,18 @@ import android.view.KeyEvent.KEYCODE_DPAD_DOWN
 import android.view.KeyEvent.KEYCODE_DPAD_LEFT
 import android.view.KeyEvent.KEYCODE_DPAD_RIGHT
 import android.view.KeyEvent.KEYCODE_DPAD_UP
+import android.view.KeyEvent.KEYCODE_F1
+import android.view.KeyEvent.KEYCODE_F6
 import android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
 import android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+import android.view.KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD
+import android.view.KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD
+import android.view.KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD
+import android.view.KeyEvent.KEYCODE_MEDIA_STEP_FORWARD
+import android.view.KeyEvent.KEYCODE_PROG_BLUE
+import android.view.KeyEvent.KEYCODE_PROG_GREEN
+import android.view.KeyEvent.KEYCODE_PROG_RED
+import android.view.KeyEvent.KEYCODE_PROG_YELLOW
 import android.view.KeyEvent.KEYCODE_VOLUME_UP
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -54,9 +64,31 @@ class RemoteKeysTest {
         }
     }
 
-    @Test fun hiddenLayerOpensTheButtonsAndTheQueue() {
+    @Test fun upOpensTheButtonsAndDownChangesTheStep() {
         assertEquals(RemoteAction.ShowControls to null, tap(KEYCODE_DPAD_UP, Layer.HIDDEN))
-        assertEquals(RemoteAction.ShowQueue to null, tap(KEYCODE_DPAD_DOWN, Layer.HIDDEN))
+        assertEquals(null to RemoteAction.ChangeStep, tap(KEYCODE_DPAD_DOWN, Layer.HIDDEN))
+    }
+
+    @Test fun holdingDownStartsOneReplayAndDoesNotChangeTheStep() {
+        assertNull(keys.down(KEYCODE_DPAD_DOWN, 0, Layer.HIDDEN))
+        assertEquals(RemoteAction.Replay, keys.down(KEYCODE_DPAD_DOWN, 1, Layer.HIDDEN))
+        assertNull(keys.down(KEYCODE_DPAD_DOWN, 2, Layer.HIDDEN))
+        assertNull(keys.up(KEYCODE_DPAD_DOWN, Layer.HIDDEN))
+        assertEquals("the next tap is a tap again", null to RemoteAction.ChangeStep, tap(KEYCODE_DPAD_DOWN, Layer.HIDDEN))
+    }
+
+    @Test fun theTabletButtonsWorkEverywhere() {
+        for (layer in Layer.entries) {
+            assertEquals(RemoteAction.StepFrame(true) to null, tap(KEYCODE_MEDIA_STEP_FORWARD, layer))
+            assertEquals(RemoteAction.StepFrame(false) to null, tap(KEYCODE_MEDIA_STEP_BACKWARD, layer))
+            assertEquals(RemoteAction.SkipForward to null, tap(KEYCODE_MEDIA_SKIP_FORWARD, layer))
+            assertEquals(RemoteAction.SkipBack to null, tap(KEYCODE_MEDIA_SKIP_BACKWARD, layer))
+            assertEquals(RemoteAction.ChangeStep to null, tap(KEYCODE_PROG_RED, layer))
+            assertEquals(listOf(-15, -5, -1, 1, 5, 15), (KEYCODE_F1..KEYCODE_F6).map { (tap(it, layer).first as RemoteAction.SkipBy).seconds })
+            assertEquals(RemoteAction.ToggleSlow to null, tap(KEYCODE_PROG_GREEN, layer))
+            assertEquals(RemoteAction.Replay to null, tap(KEYCODE_PROG_YELLOW, layer))
+            assertEquals(RemoteAction.MarkAb to null, tap(KEYCODE_PROG_BLUE, layer))
+        }
     }
 
     @Test fun okPausesAndItsReleaseDoesNotPressTheButtonThatAppears() {

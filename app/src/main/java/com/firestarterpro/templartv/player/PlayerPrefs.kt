@@ -20,6 +20,14 @@ class PlayerPrefs(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     private fun read(key: String): Any? = prefs.all[key]
 
+    init {
+        // Once: recordings now start with 1-second steps, also where the old 10 and 30 were saved.
+        if (!prefs.contains(REPLAY_STEPS)) {
+            prefs.edit().putBoolean(REPLAY_STEPS, true)
+                .remove("${PlayKind.RECORDING.key}_back").remove("${PlayKind.RECORDING.key}_forward").apply()
+        }
+    }
+
     fun skip(kind: PlayKind): SkipSettings = SkipSettings.checked(
         kind, read("${kind.key}_back"), read("${kind.key}_forward"), read("${kind.key}_hold"), read("${kind.key}_faster"),
     )
@@ -36,6 +44,11 @@ class PlayerPrefs(context: Context) {
     var slowSpeed: Float
         get() = (read("slow") as? Float)?.takeIf { it in SLOW_SPEEDS } ?: 0.5f
         set(v) { prefs.edit().putFloat("slow", v).apply() }
+
+    /** How many seconds instant replay goes back. */
+    var replayBackSec: Int
+        get() = (read("replay_back") as? Int)?.takeIf { it in InstantReplay.BACK } ?: InstantReplay.DEFAULT_BACK
+        set(v) { prefs.edit().putInt("replay_back", v).apply() }
 
     var night: Boolean
         get() = read("night") as? Boolean ?: false
@@ -77,6 +90,7 @@ class PlayerPrefs(context: Context) {
 
     companion object {
         const val FILE = "templar_player"
+        private const val REPLAY_STEPS = "replay_steps"
         val SLOW_SPEEDS = listOf(0.25f, 0.5f, 0.75f)
     }
 }

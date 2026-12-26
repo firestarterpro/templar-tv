@@ -12,9 +12,9 @@ class SkipSettingsTest {
         assertEquals(PlayKind.VIDEO, PlayKind.of("Episode"))
     }
 
-    @Test fun aRecordedGameStartsWithBiggerJumpsThanASong() {
+    @Test fun recordingsStartWithOneSecondSteps() {
         assertEquals(SkipSettings(10, 10, 60, true), SkipSettings.defaults(PlayKind.VIDEO))
-        assertEquals(SkipSettings(10, 30, 120, true), SkipSettings.defaults(PlayKind.RECORDING))
+        assertEquals(SkipSettings(1, 1, 120, true), SkipSettings.defaults(PlayKind.RECORDING))
         assertEquals(SkipSettings(10, 10, 15, true), SkipSettings.defaults(PlayKind.MUSIC))
     }
 

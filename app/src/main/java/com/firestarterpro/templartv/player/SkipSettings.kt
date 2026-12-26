@@ -23,13 +23,13 @@ enum class PlayKind(val key: String, val label: String) {
 data class SkipSettings(val backSec: Int, val forwardSec: Int, val holdSecPerSec: Int, val faster: Boolean) {
 
     companion object {
-        val BACK = listOf(5, 10, 15, 30, 60)
-        val FORWARD = listOf(5, 10, 15, 30, 60, 90)
+        val BACK = listOf(1, 5, 10, 15, 30, 60)
+        val FORWARD = listOf(1, 5, 10, 15, 30, 60, 90)
         val HOLD = listOf(15, 30, 60, 120, 300)
 
         fun defaults(kind: PlayKind): SkipSettings = when (kind) {
             PlayKind.VIDEO -> SkipSettings(10, 10, 60, true)
-            PlayKind.RECORDING -> SkipSettings(10, 30, 120, true)
+            PlayKind.RECORDING -> SkipSettings(1, 1, 120, true)
             PlayKind.MUSIC -> SkipSettings(10, 10, 15, true)
         }
 
