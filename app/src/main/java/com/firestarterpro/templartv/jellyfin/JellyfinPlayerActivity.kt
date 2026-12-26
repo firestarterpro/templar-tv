@@ -413,7 +413,9 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
                 .putExtra(EXTRA_ITEM_RUNTIMES, playable.map { it.runtimeMs }.toLongArray())
                 .putExtra(EXTRA_ITEM_POSITIONS, playable.map { JellyfinSyncRules.resumeFrom(it) }.toLongArray())
                 .putExtra(EXTRA_START, startIndex)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // The player has a task of its own. A video left there with Home would come back instead of
+                // this one, so that task is emptied first; its position was saved when it was left.
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             context.startActivity(intent)
         }
     }

@@ -1,6 +1,6 @@
 # 2026-12-26 Instant replay and small steps
 
-Last updated: 2026-12-26 01:40 CST
+Last updated: 2026-12-26 02:30 CST
 
 Approved by the owner 2026-12-26 01:32 CST, together with the tablet layout. Saving clips and zoom were dropped by the owner.
 
@@ -54,7 +54,12 @@ mediacollege.com/video/production/vt/slow-motion-replay.html
   opens it again and keeps the sound at 0.5x and 0.75x; at 0.25x and 0.1x that sound is muted too.
 - The player keeps the last 5 s in memory for steps back. It counts towards the same limit as before.
 
-## Not known until used on the TV
+## Checked on the TV (2026-12-26, a2f568b, over adb, on a movie)
 
-Speed of single steps (long gaps between key frames make steps back slower), and whether the Streamer passes all the keys above on.
+- Every key in both tables works. A single frame takes about 0.4 s, ten forward and ten back end on the same picture.
+- Instant replay returns to normal speed by itself. The button row fits on the screen. No crash.
+- Not checked: holding a button in 1-frame mode (adb can't hold one) and Dolby sound in a replay (no movie or episode has it).
+- Found and fixed afterwards, not yet installed: a video left with Home came back instead of the next one picked.
+- Found, seen once, not fixed: after closing Settings with Back, the home screen can lose its highlight until Home is pressed.
+
 Rollback: turn off Settings > Features > "New player controls", or install the saved APK from before.
