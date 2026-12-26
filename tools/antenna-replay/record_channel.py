@@ -1,0 +1,259 @@
+"""Tune the TV to an antenna channel and record it. Runs in the foreground until the recording ends.
+
+python record_channel.py --channel 29.1 --minutes 180 --title "Game Away at Home"
+python record_channel.py --learn 5.1     save the picture of the channel now highlighted in the Guide
+
+--channel defaults to ANTENNA_PLANNED_CHANNEL. The other settings are those of capture.py, plus
+ANTENNA_TILES (folder with the learned pictures, default: tiles beside this file).
+As soon as the recording folder exists, its path is printed on a line starting with "folder: ".
+
+Exit codes: 0 finished as planned, 1 unexpected error, 2 wrong arguments, 3 could not reach the TV,
+4 TV in use, left alone, 5 could not tune, 6 already recording, 7 stopped early, 8 tuned but nothing was saved.
+"""
+import argparse, datetime as dt, json, os, re, signal, subprocess as sp, sys, threading, time
+from pathlib import Path
+import capture, recorder
+
+OK, ERROR, USAGE, NO_TV, IN_USE, NO_TUNE, BUSY, EARLY, EMPTY = range(9)
+TILES = Path(os.getenv('ANTENNA_TILES') or Path(__file__).resolve().parent / 'tiles')
+QUIET = 20 * 60          # seconds without a button press before the TV counts as free
+BOX = (104, 252, 552, 700)   # the highlighted channel's tile on the TV's 1920x1080 Guide
+GUIDE, SELECT, UP, DOWN, WAKE = 172, 23, 19, 20, 224
+LIVE = 'com.amazon.tv.livetv'
+
+
+class Stop(Exception):
+    def __init__(self, code, text):
+        super().__init__(text)
+        self.code = code
+
+
+def say(*a):
+    print(time.strftime('%H:%M:%S'), *a, flush=True)
+
+
+def lock():
+    """Hold the library's lock until this process ends."""
+    capture.LIBRARY.mkdir(parents=True, exist_ok=True)
+    f = open(capture.LIBRARY / 'recorder.lock', 'a+b')
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise Stop(BUSY, 'another recording holds the lock')
+    # Recorders started another way do not take the lock.
+    for s in capture.LIBRARY.glob('*/status.json'):
+        try:
+            if time.time() - s.stat().st_mtime < 60 and json.loads(s.read_text(encoding='utf8'))['state'].startswith(('Starting', 'Recording', 'Paused', 'Waiting')):
+                raise Stop(BUSY, 'another recording is running')
+        except (OSError, ValueError, KeyError):
+            pass
+    return f
+
+
+def write_job(job, title, channel, end):
+    """Describe this recording in jobs/<id>.json, unless whoever started it already did."""
+    path = capture.LIBRARY / 'jobs' / f'{job}.json'
+    if path.exists():
+        return
+    path.parent.mkdir(exist_ok=True)
+    iso = lambda t: dt.datetime.fromtimestamp(t).astimezone().isoformat(timespec='seconds')
+    new = path.with_suffix('.tmp')
+    new.write_text(json.dumps(dict(id=job, title=title, channel=channel, start=iso(time.time()), end=iso(end),
+                                   requested_by='record_channel'), indent=2), encoding='utf8')
+    new.replace(path)
+
+
+def reach():
+    for _ in range(4):
+        try:
+            serial = recorder.remote('getprop ro.serialno')
+            break
+        except Exception:
+            # The TV takes one connection at a time and can be slow to free the last one.
+            for args in (['adb', 'disconnect', recorder.TV], ['adb', 'connect', recorder.TV]):
+                try:
+                    recorder.cmd(args, 16)
+                except Exception:
+                    pass
+            time.sleep(3)
+    else:
+        raise Stop(NO_TV, 'the TV does not answer')
+    if serial != recorder.SERIAL:
+        raise Stop(NO_TV, 'the TV serial did not match')
+    try:
+        recorder.find_usb()
+    except RuntimeError as e:
+        raise Stop(NO_TV, str(e))
+
+
+def ours(set_now=False):
+    """When a recorder last pressed a button, so that it is not mistaken for a person."""
+    p = capture.LIBRARY / 'last-key'
+    try:
+        if set_now:
+            p.write_text(str(time.time()))
+        return float(p.read_text())
+    except (OSError, ValueError):
+        return 0.0
+
+
+def in_use():
+    """A reason to leave the TV alone, or None."""
+    t = recorder.remote("dumpsys power | grep -E 'mWakefulness=|mLastUserActivityTime='; dumpsys window | grep mCurrentFocus")
+    if 'mWakefulness=Awake' not in t:
+        return None
+    if LIVE not in t:
+        return 'the TV is on and not showing the antenna'
+    m = re.search(r'mLastUserActivityTime=\d+ \((\d+) ms', t)
+    quiet = int(m[1]) / 1000 if m else 0
+    if quiet < QUIET and time.time() - quiet > ours() + 20:
+        return f'someone pressed a button {quiet / 60:.0f} minutes ago'
+
+
+def key(n, wait):
+    ours(True)
+    recorder.remote(f'input keyevent {n}')
+    ours(True)
+    time.sleep(wait)
+
+
+def focus():
+    return recorder.remote('dumpsys window | grep mCurrentFocus')
+
+
+def tile():
+    png = sp.run(recorder.ADB + ['exec-out', 'screencap -p'], stdin=sp.DEVNULL, stdout=sp.PIPE, timeout=20, creationflags=recorder.FLAGS).stdout
+    raw = sp.run(['ffmpeg', '-v', 'error', '-i', '-', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], input=png, stdout=sp.PIPE,
+                 timeout=20, creationflags=recorder.FLAGS).stdout
+    if len(raw) != 1920 * 1080:
+        return b''
+    x0, x1, y0, y1 = BOX
+    return b''.join(raw[y * 1920 + x0:y * 1920 + x1] for y in range(y0, y1))
+
+
+def same(a, b):
+    return len(a) == len(b) > 0 and sum(abs(x - y) for x, y in zip(a, b)) / len(a) < 6
+
+
+def highlight(picture, rows=40):
+    """Open the Guide and move to the channel. True only when its picture is recognised."""
+    if 'GuideActivity' not in focus():
+        key(GUIDE, 3)
+    for _ in range(15):
+        if 'GuideActivity' in focus():
+            break
+        time.sleep(2)
+    for _ in range(3):      # a busy TV can take several seconds to draw the Guide
+        now = tile()
+        if same(now, picture):
+            return True
+        time.sleep(2)
+    for step in (UP, DOWN):
+        for _ in range(rows):
+            key(step, 1.5)
+            last, now = now, tile()
+            if same(now, picture):
+                return True
+            if same(now, last):     # the end of the list
+                break
+    return False
+
+
+def tune(channel):
+    """Leave the channel highlighted in the Guide. The recorder presses Select once it is ready."""
+    try:
+        picture = (TILES / f'{channel}.gray').read_bytes()
+    except OSError:
+        raise Stop(NO_TUNE, f'no picture of channel {channel} yet, use --learn')
+    if 'mWakefulness=Awake' not in recorder.remote('dumpsys power | grep mWakefulness='):
+        key(WAKE, 8)
+    if LIVE not in focus():
+        recorder.remote(f'am start -n {LIVE}/{LIVE}.TvChannelsPlayerActivity')
+        time.sleep(8)
+    if highlight(picture):
+        # Leave the channel first, so that choosing it starts a fresh buffer.
+        key(DOWN, 2)
+        if same(tile(), picture):       # last in the list
+            key(UP, 2)
+        key(SELECT, 10)
+        if highlight(picture):
+            return
+    raise Stop(NO_TUNE, f'channel {channel} not found in the Guide')
+
+
+def run(channel, minutes, title, stop, job=None):
+    held = lock()
+    reach()
+    if why := in_use():
+        raise Stop(IN_USE, why)
+    end, shown = time.time() + minutes * 60, [None, 0, '']
+    if job:
+        write_job(job, title, channel, end)
+
+    def report(state, path, d):
+        if shown[0] != path.parent:
+            shown[0] = path.parent
+            print(f'folder: {path.parent}', flush=True)
+        if state == 'Recording' and shown[2] in ('', 'Starting'):
+            ours(True)      # the recorder pressed Select itself
+        if state != shown[2] or time.time() - shown[1] > 300:
+            shown[1:] = [time.time(), state]
+            say(state, d['elapsed'], 's', d['bytes'], 'bytes, stalls', d['stalls'], 'gaps', d['gaps'])
+
+    for _ in range(3):      # only a start that saved nothing is tried again
+        tune(channel)
+        say(f'{channel} highlighted')
+        folder = capture.record(title, max(60, int(end - time.time())), stop=stop, report=report, join=0, key=SELECT, planned_channel=channel, job=job)
+        s = json.loads((folder / 'status.json').read_text(encoding='utf8'))
+        if s['bytes'] or stop.is_set():
+            break
+    held.close()
+    if s['state'].startswith('Timer ended'):
+        return OK
+    raise Stop(EARLY if s['bytes'] else EMPTY, s['state'])
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--channel', default=os.getenv('ANTENNA_PLANNED_CHANNEL'))
+    p.add_argument('--minutes', type=int)
+    p.add_argument('--title')
+    p.add_argument('--job', help='id of the job whose control file may move the end or stop it')
+    p.add_argument('--learn', metavar='CHANNEL')
+    a = p.parse_args()
+    number = a.learn or a.channel or ''
+    if not re.fullmatch(r'\d{1,2}\.\d{1,2}', number):
+        p.error('Give a channel such as 29.1')
+    if a.job and not re.fullmatch(r'[\w.-]+', a.job):
+        p.error('Give a plain job id')
+    if not a.learn and (not a.title or not a.minutes or not 1 <= a.minutes <= 480):
+        p.error('Give a title and 1 to 480 minutes')
+    stop = threading.Event()
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, lambda *_: stop.set())
+    try:
+        if a.learn:
+            reach()
+            if 'GuideActivity' not in focus() or not (now := tile()):
+                raise Stop(NO_TUNE, 'highlight the channel in the Guide first')
+            TILES.mkdir(exist_ok=True)
+            (TILES / f'{number}.gray').write_bytes(now)
+            say('saved', number)
+            return OK
+        return run(number, a.minutes, a.title, stop, a.job)
+    except Stop as e:
+        say('ended:', e)
+        return e.code
+    except Exception as e:
+        say('error:', type(e).__name__, e)
+        return ERROR
+
+
+if __name__ == '__main__':
+    sys.exit(main())
