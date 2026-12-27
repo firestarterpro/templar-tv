@@ -5,17 +5,20 @@ Runs beside the recorder and uses only the job files in INTERFACES.md:
     python overtime.py <library>
 
 While the game is on or has not started, the job's end keeps moving forward. Once the public
-scoreboard says it is final, the recording gets POSTGAME_MINUTES more and is then stopped,
-earlier or later than first planned. It never runs into the next job, and a job someone else
+scoreboard says it is final, the recording gets at least POSTGAME_MINUTES more, runs on to the
+next quarter hour, where the next program starts, and is then stopped, earlier or later than
+first planned. It never runs into the next job, and a job someone else
 has changed is left alone. If the scoreboard cannot be read, nothing is stopped early.
 """
 import datetime as dt
-import json, re, sys, time, urllib.request
+import json, math, re, sys, time, urllib.request
 from pathlib import Path
 from game_length import GAME_MINUTES, POSTGAME_MINUTES
 
 PLANNED = GAME_MINUTES * 60  # first planned end, see game_length.py
 POSTGAME = POSTGAME_MINUTES * 60
+QUARTER = 15 * 60
+SPILL = 2 * 60        # the next program starts about this long after the quarter hour
 REAL_GAME = 120 * 60  # shorter jobs are tests and are left alone
 FALLBACK = 45 * 60    # extra time when the scoreboard cannot be read
 EXTRA = 3 * 3600      # never run longer than this past the first planned end
@@ -73,10 +76,10 @@ def scoreboard(teams, start):
 
 
 class Game:
-    """What is known about one game. Times are seconds since its job started."""
+    """What is known about one game. Times are seconds since its job started, at `start`."""
 
-    def __init__(self, planned, check):
-        self.planned, self.check = planned, check
+    def __init__(self, start, planned, check):
+        self.start, self.planned, self.check = start, planned, check
         self.state, self.seen, self.over_at = None, 0, None
 
     def ask(self, elapsed):
@@ -95,13 +98,18 @@ class Game:
         """(new end, stop now) for a recording currently planned to end at `end`."""
         cap = self.planned + EXTRA
         if self.over_at is not None:
-            finish = min(self.over_at + POSTGAME, cap)
+            finish = min(postgame_end(self.start + self.over_at) - self.start, cap)
             return max(end, finish), elapsed >= finish
         if elapsed < end - NOTICE:
             return end, False
         if self.state and elapsed - self.seen <= STALE:
             return min(end + STEP, cap), False
         return max(end, min(max(self.planned, self.seen) + FALLBACK, cap)), False
+
+
+def postgame_end(final):
+    """When to stop a game that went final at `final` (epoch seconds)."""
+    return math.ceil((final + POSTGAME) / QUARTER) * QUARTER + SPILL
 
 
 def _read(path):
@@ -137,7 +145,7 @@ def tick(library, now, games, checker=scoreboard):
             if now > current:
                 continue
             if job['id'] not in games:
-                games[job['id']] = Game(max(end - start, PLANNED), checker(teams, start))
+                games[job['id']] = Game(start, max(end - start, PLANNED), checker(teams, start))
             game = games[job['id']]
             game.ask(now - start)
             new, stop = game.move(now - start, current - start)
