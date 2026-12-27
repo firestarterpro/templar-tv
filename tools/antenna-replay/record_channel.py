@@ -245,7 +245,7 @@ def open_live():
     raise Stop(NO_TUNE, 'the Guide button did not open Live TV')
 
 
-def highlight(picture, rows=80):
+def highlight(picture, rows=80, fast=True):
     """Open the Guide and move to the channel. Truthy only when its picture is recognised,
     'tuned' when the Guide opened on it.
 
@@ -261,8 +261,13 @@ def highlight(picture, rows=80):
         if same(now, picture):
             return 'tuned'
         time.sleep(1)
-    if jump(picture):
-        return True
+    if fast:
+        try:
+            if jump(picture):
+                return True
+        except Exception as e:      # a shortcut must never cost the recording
+            say('jump failed:', type(e).__name__)
+        key(GUIDE, 3)       # back to the tuned channel, then search row by row
     now = tile()
     for step, most in ((UP, 12), (DOWN, rows), (UP, rows)):
         repeats = 0
@@ -277,14 +282,14 @@ def highlight(picture, rows=80):
     return False
 
 
-def tune(channel):
+def tune(channel, fast=True):
     """Leave the channel highlighted in the Guide. The recorder presses Select once it is ready."""
     try:
         picture = (TILES / f'{channel}.gray').read_bytes()
     except OSError:
         raise Stop(NO_TUNE, f'no picture of channel {channel} yet, use --learn')
     open_live()
-    if found := highlight(picture):
+    if found := highlight(picture, fast=fast):
         if found != 'tuned':
             return
         # Leave the channel first, so that choosing it starts a fresh buffer.
@@ -292,7 +297,7 @@ def tune(channel):
         if same(tile(), picture):       # last in the list
             key(UP, 2)
         key(SELECT, 10)
-        if highlight(picture):
+        if highlight(picture, fast=fast):
             return
     raise Stop(NO_TUNE, f'channel {channel} not found in the Guide')
 
@@ -319,8 +324,14 @@ def run(channel, minutes, title, stop, job=None):
             shown[1:] = [time.time(), state]
             say(state, d['elapsed'], 's', d['bytes'], 'bytes, stalls', d['stalls'], 'gaps', d['gaps'])
 
-    for _ in range(3):      # only a start that saved nothing is tried again
-        tune(channel)
+    for turn in range(3):       # only a start that saved nothing is tried again
+        try:
+            tune(channel, fast=turn == 0)       # the saved Guide order gets one chance
+        except Exception as e:
+            if turn:
+                raise
+            say('first try:', type(e).__name__, e)
+            continue
         say(f'{channel} highlighted')
         folder = capture.record(title, max(60, int(end - time.time())), stop=stop, report=report, join=0, key=SELECT, planned_channel=channel, job=job)
         s = json.loads((folder / 'status.json').read_text(encoding='utf8'))
