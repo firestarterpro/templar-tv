@@ -1,0 +1,315 @@
+"""Label the parts of a recorded NBA game: pregame, quarters, halftime, timeouts, free throws, reviews.
+
+    python segments.py "<video>"             one pass (run commercials.py on the video first)
+    python segments.py "<video>" --follow    while it is still recording, beside commercials.py --follow
+
+Needs only Python. The video is never read or changed. Times of each stoppage come from ESPN's
+public play-by-play, which carries a clock time per play. They are lined up with the video by
+matching timeouts to the commercial breaks commercials.py found, because the broadcast runs
+behind real life by an unknown amount. Until enough of them match, every label is a guess
+(low confidence) and is left out of the subtitle file.
+
+Spoilers: the answer from ESPN contains scores and descriptions. Only the kind of play, the
+period and the time are kept; the rest is dropped on arrival and never written or printed.
+Overtime is folded into the 4th quarter so the labels don't hint at a close game.
+
+Writes marks/segments-N.json (all labels) and <name>.segments.srt (the sure ones).
+"""
+import argparse, datetime as dt, json, os, re, statistics, time, urllib.request
+from pathlib import Path
+
+API = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/'
+VERSION = 'segments 1'
+GUESS_DELAY = 10          # estimate: seconds from a play to the same moment in the video
+DELAYS = range(-30, 181)  # searched when lining up
+LAG = 8                   # estimate: seconds from a timeout call until the score graphic goes
+EARLY, LATE = 6, 25       # how far a break may start from the expected moment and still match
+NEEDED, SHARE, LEAD_OVER = 3, 0.5, 2
+NAMES = {1: '1st quarter', 2: '2nd quarter', 3: '3rd quarter', 4: '4th quarter'}
+
+
+# ---- the play-by-play ----
+
+def kind_of(text):
+    """The only thing kept from a play's description."""
+    t = (text or '').lower()
+    if t == 'substitution':
+        return None             # logged during stoppages, so it must not end one
+    if 'free throw' in t:
+        return 'freethrow'
+    if 'timeout' in t:
+        return 'timeout'
+    if 'challenge' in t or 'review' in t:
+        return 'review'
+    if t == 'end period':
+        return 'end'
+    return 'play'
+
+
+def epoch(text):
+    return dt.datetime.fromisoformat(text.replace('Z', '+00:00')).timestamp()
+
+
+def strip_plays(summary):
+    """[(time, period, kind)] in time order. Everything else in the answer is discarded here."""
+    out = []
+    for p in summary.get('plays', []):
+        try:
+            kind = kind_of(p['type']['text'])
+            if kind:
+                out.append((epoch(p['wallclock']), int(p['period']['number']), kind))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return sorted(out, key=lambda x: x[0])
+
+
+def get(url):
+    with urllib.request.urlopen(url, timeout=15) as r:
+        return json.load(r)
+
+
+def find_event(title, start, fetch=get):
+    m = re.fullmatch(r'Game (.+?) at (.+?)(?: part \d+)?', (title or '').strip())
+    if not m:
+        return None
+    wanted = [m[1].casefold(), m[2].casefold()]
+    day = (dt.datetime.fromtimestamp(start, dt.timezone.utc) - dt.timedelta(hours=10)).strftime('%Y%m%d')
+    for event in fetch(f'{API}scoreboard?dates={day}').get('events', []):
+        names = [{str(c.get('team', {}).get(k, '')).casefold() for k in
+                  ('displayName', 'shortDisplayName', 'name', 'location', 'abbreviation')}
+                 for c in event['competitions'][0]['competitors']]
+        if all(any(w in n for n in names) for w in wanted):
+            return event['id']
+    return None
+
+
+# ---- labels, in clock time ----
+
+def labels(plays):
+    """[{kind, label, start, end, sure}] in real time. `start` None means the start of the video."""
+    if not plays:
+        return []
+    out = [dict(kind='pregame', label='Pregame', start=None, end=plays[0][0], sure=0.9)]
+
+    def add(kind, label, start, end, sure):
+        if end > start:
+            out.append(dict(kind=kind, label=label, start=start, end=end, sure=sure))
+
+    periods = {}
+    for at, period, kind in plays:
+        q = min(period, 4)                     # overtime is not named
+        first, last = periods.get(q, (at, at))
+        periods[q] = (min(first, at), max(last, at))
+    for q, (first, last) in sorted(periods.items()):
+        add('quarter', NAMES[q], first, last, 0.9)
+    if 2 in periods and 3 in periods:
+        add('halftime', 'Halftime', periods[2][1], periods[3][0], 0.9)
+
+    i = 0
+    while i < len(plays):
+        at, period, kind = plays[i]
+        before = plays[i - 1][0] if i else at
+        after = plays[i + 1][0] if i + 1 < len(plays) else at + 60
+        if kind == 'freethrow':
+            j = i
+            while j + 1 < len(plays) and plays[j + 1][2] == 'freethrow':
+                j += 1
+            add('freethrows', 'Free throws', max(before, at - 20), plays[j][0] + 5, 0.8)
+            i = j
+        elif kind == 'timeout':
+            add('timeout', 'Timeout', at, min(after, at + 300), 0.8)
+        elif kind == 'review':                 # logged around the ruling: the edges are rough
+            add('review', 'Official review', max(before, at - 150), min(after, at + 60), 0.6)
+        i += 1
+    return out
+
+
+# ---- lining up with the video ----
+
+def anchors(plays):
+    """Real times after which a commercial break normally starts."""
+    return [at for at, period, kind in plays if kind == 'timeout' or (kind == 'end' and period < 4)]
+
+
+def matches(times, starts, delay):
+    """{time: exact delay} for every anchor with a break starting where `delay` expects it."""
+    out = {}
+    for t in times:
+        want = t + delay + LAG
+        near = [s for s in starts if -EARLY <= s - want <= LATE]
+        if near:
+            out[t] = min(near, key=lambda s: abs(s - want)) - t - LAG
+    return out
+
+
+def align(plays, began, breaks):
+    """(delay_of(time), trusted). `began` is the real time of the video's first second."""
+    times = [t - began for t in anchors(plays)]
+    starts = sorted(b['start'] for b in breaks if b.get('confidence', 0) >= 0.5)
+    scores = {d: len(matches(times, starts, d)) for d in DELAYS}
+    top = max(scores.values(), default=0)
+    if top < NEEDED or top < SHARE * len([t for t in times if starts and t <= starts[-1]]):
+        return (lambda t: GUESS_DELAY), False
+    winners = [d for d in DELAYS if scores[d] == top]
+    best = winners[len(winners) // 2]
+    rival = max((n for d, n in scores.items() if abs(d - best) > EARLY + LATE), default=0)
+    if top - rival < LEAD_OVER:
+        return (lambda t: GUESS_DELAY), False
+    found = matches(times, starts, best)
+    middle = statistics.median(found.values())
+
+    def delay_of(t):
+        """The delay at the nearest matched moments, so a small gap in the recording is followed."""
+        near = sorted(found, key=lambda a: abs(a - (t - began)))[:3]
+        return statistics.median(found[a] for a in near) if near else middle
+    return delay_of, True
+
+
+def place(items, plays, began, breaks, length=None, gaps=0):
+    """Labels in seconds of the video, each with a confidence."""
+    delay_of, trusted = align(plays, began, breaks)
+    out = []
+    for item in items:
+        start = 0.0 if item['start'] is None else item['start'] - began + delay_of(item['start'])
+        end = item['end'] - began + delay_of(item['end'])
+        start, end = max(0.0, start), min(end, length) if length else end
+        if end - start < 1:
+            continue
+        sure = item['sure'] if trusted else 0.3
+        if gaps:
+            sure = min(sure, 0.6)
+        out.append(dict(kind=item['kind'], label=item['label'], start=round(start, 1),
+                        end=round(end, 1), confidence=sure))
+    return sorted(out, key=lambda x: (x['start'], x['end'])), trusted
+
+
+# ---- the recording's files ----
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError):
+        return {}
+
+
+def about(video):
+    """Title, real start time, part and length of one replay file (see INTERFACES.md)."""
+    m = re.fullmatch(r'Replay(?:-(\d+))?\.ts', video.name)
+    folder, part = video.parent, int(m[1] or 1) if m else 1
+    status = read_json(folder / 'status.json')
+    name = re.fullmatch(r'(\d{4}-\d\d-\d\d) (\d\d)-(\d\d)-(\d\d) (.+)', folder.name)
+    title = status.get('title') or (name[5] if name else None)
+    began = None
+    try:
+        if part == 1:
+            for line in (folder / 'checkpoint.txt').read_text(encoding='utf8').splitlines():
+                if line[20:].startswith('First data'):
+                    began = dt.datetime.fromisoformat(line[:19]).timestamp()   # this machine's local time
+                    break
+        else:
+            for line in (folder / 'channels.jsonl').read_text(encoding='utf8').splitlines():
+                row = json.loads(line)
+                if row.get('part') == f'Recording-{part}.ts':
+                    began = epoch(row['at'])
+        if began is None and part == 1:
+            text = status.get('start') or f'{name[1]}T{name[2]}:{name[3]}:{name[4]}'
+            began = dt.datetime.fromisoformat(text).timestamp()
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    state = str(status.get('state', ''))
+    return dict(title=title, began=began, part=part, length=status.get('playable_seconds'),
+                gaps=status.get('gaps') or 0, complete=not state.startswith(('Starting', 'Waiting', 'Recording', 'Paused')),
+                age=time.time() - (folder / 'status.json').stat().st_mtime if status else None)
+
+
+def clock(seconds):
+    ms = round(seconds * 1000)
+    return f'{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}'
+
+
+def subtitles(marks):
+    """One caption at a time: the shortest label in force wins over the quarter around it."""
+    sure = [m for m in marks if m['confidence'] >= 0.5]
+    cuts = sorted({t for m in sure for t in (m['start'], m['end'])})
+    spans = []
+    for a, b in zip(cuts, cuts[1:]):
+        on = [m for m in sure if m['start'] <= a and m['end'] >= b]
+        if not on:
+            continue
+        label = min(on, key=lambda m: m['end'] - m['start'])['label']
+        if spans and spans[-1][2] == label and spans[-1][1] == a:
+            spans[-1][1] = b
+        else:
+            spans.append([a, b, label])
+    spans = spans or [[359998, 359999, ' ']]    # an empty file would not be offered by Jellyfin
+    return ''.join(f'{i}\n{clock(a)} --> {clock(b)}\n{t}\n\n' for i, (a, b, t) in enumerate(spans, 1))
+
+
+def replace_text(path, text):
+    tmp = path.with_name(path.name + '.tmp')
+    tmp.write_text(text, encoding='utf8')
+    tmp.replace(path)
+
+
+def published(video, folder):
+    """Other names of this same file under folder (the recording is hard-linked into the library)."""
+    if not folder:
+        return []
+    me = video.stat()
+    return [p for p in Path(folder).rglob('*.ts')
+            if p.resolve() != video and (p.stat().st_dev, p.stat().st_ino) == (me.st_dev, me.st_ino)]
+
+
+def run(video, plays, info, sidecar=None):
+    breaks = read_json(video.parent / 'marks' / f"commercials-{info['part']}.json").get('marks', [])
+    marks, trusted = place(labels(plays), plays, info['began'], breaks, info['length'], info['gaps'])
+    out = video.parent / 'marks' / f"segments-{info['part']}.json"
+    out.parent.mkdir(exist_ok=True)
+    body = dict(version=1, source=video.name, tool=VERSION, complete=info['complete'], lined_up=trusted, marks=marks)
+    replace_text(out, json.dumps(body, indent=2))
+    text = subtitles(marks)
+    for name in [video] + published(video, sidecar):
+        replace_text(name.with_name(name.stem + '.segments.srt'), text)
+    return trusted
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('video')
+    p.add_argument('--event', help='ESPN game id, if the folder title does not find it')
+    p.add_argument('--follow', action='store_true', help='keep labeling while the game records')
+    p.add_argument('--published', default=os.getenv('ANTENNA_ARCHIVE'),
+                   help='folder holding a linked copy of the recording, which gets the labels too')
+    a = p.parse_args(argv)
+    if hasattr(os, 'nice'):
+        os.nice(10)
+    video = Path(a.video).resolve()
+    while a.follow and not video.exists():
+        time.sleep(5)
+    event, trusted, failures = a.event, False, 0
+    while True:
+        info = about(video)
+        done = info['complete'] or (info['age'] or 0) > 600
+        try:
+            if info['began'] is None:
+                raise LookupError
+            event = event or find_event(info['title'], info['began'])
+            if not event:
+                raise LookupError
+            trusted = run(video, strip_plays(get(f'{API}summary?event={event}')), info, a.published)
+            failures = 0
+        except Exception:        # never print details: they could quote ESPN's answer
+            failures += 1
+        if not a.follow or (done and (not failures or failures > 5)):
+            break
+        time.sleep(60)
+    if failures:
+        print('Could not label: no start time, game not found, or play-by-play unreachable.')
+        return 1
+    print('Labels written, lined up with the video.' if trusted else
+          'Labels written as guesses only: not enough commercial breaks matched.')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

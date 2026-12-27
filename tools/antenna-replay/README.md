@@ -48,6 +48,13 @@ Use Shows for other recordings. The PC reads 256 MiB blocks. The existing SSH ho
 
 The server must support Python 3, file locking and hard links. No new daemon is required. Do not start multiple transfers for the same title. If interrupted, retry the same command with the original folder. A partial block or differing content requires manual review. Keep local originals.
 
+### Game segment labels
+
+    python commercials.py "Recordings/<folder>/Replay.ts" --follow
+    python segments.py "Recordings/<folder>/Replay.ts" --follow
+
+Labels pregame, the quarters, halftime, timeouts, free throws and official reviews, into `marks/segments-1.json` and `Replay.segments.srt`. It only reads the commercial marks and ESPN's play-by-play, and keeps no scores or descriptions. See the top of `segments.py`.
+
 ### One file per game
 
 Read the guide in away-at-home order. Use a title like "Game Away at Home" with the actual team names. The recording start time becomes the filename prefix. Only publish the final game in Games. Never include scores, results or technical suffixes. Use Shows for rehearsals.
