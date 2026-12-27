@@ -125,6 +125,7 @@ A job is one planned recording. It keeps going through channel changes. To reque
   "id": "20270104-1900-example",
   "title": "Game Away at Home",
   "channel": "29.1",
+  "station": "KFAA",
   "start": "2027-01-04T18:50:00-06:00",
   "end": "2027-01-04T22:30:00-06:00",
   "requested_by": "scheduler"
@@ -132,10 +133,11 @@ A job is one planned recording. It keeps going through channel changes. To reque
 ```
 
 - Times always carry a UTC offset. The recording machine may run on UTC.
+- `station` is optional and only used in alerts.
 - `id` uses letters, digits and `-`, and must be unique.
 - `channel` is the number shown in the TV's Guide. The job tunes once, at the start, and never again.
 - If someone is using the TV at the start, the job doesn't take it over. `record_channel.py` exits with 4 and leaves the reason, with the app in front, in `jobs/<id>.waiting`. The scheduler tries again every minute until the end time, and the note goes once a start is let through.
-- Free means: off, on the antenna, or on a screensaver, the last two with no button pressed for 20 minutes. For a title starting with `Game ` the Home screen counts too. Anything playing in another app is never idle. Home and screensaver are tested with an imitation TV only.
+- Free means: off, on the antenna, or on a screensaver, the last two with no button pressed for 20 minutes. On the antenna means Live TV in front and the TV's log showing antenna video written in the last 20 seconds, so an HDMI input or a channel without signal counts as in use. For a title starting with `Game ` the Home screen counts too. Anything playing in another app is never idle. Home and screensaver are tested with an imitation TV only.
 - Two jobs must not overlap. The later one is refused.
 
 To change a running job, write `jobs/<id>.control.json` the same way. The recorder checks it every 5 seconds, and the last write wins. The end can move to at most 12 hours after the start:

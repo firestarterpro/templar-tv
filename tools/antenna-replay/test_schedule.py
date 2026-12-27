@@ -112,6 +112,8 @@ class ScheduleTest(unittest.TestCase):
         with self.command('Timer ended'):
             self.assertTrue(schedule.step())            # the TV came free
         self.assertTrue(schedule.read('jobs.json', {})['1']['complete'])
+        job = json.loads((self.library / 'jobs' / f'{schedule.job_id(game)}.json').read_text())
+        self.assertEqual((job['channel'], job['station']), ('29.1', 'KFAA'))
 
     def test_deliberate_stop_is_not_restarted(self):
         schedule.write('schedule.json', schedule.parse(dict(events=[event('1', self.started, ['KFAA-TV'])])))

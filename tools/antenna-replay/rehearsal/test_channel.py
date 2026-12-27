@@ -33,6 +33,10 @@ if len(sys.argv) > 1:
         if cmd.startswith('dumpsys media_session'):
             return ('  Session x\n    package=com.netflix\n    state=PlaybackState {state=3, position=5}\n' if 'plays' in case else
                     '  Session x\n    package=com.netflix\n    state=PlaybackState {state=2, position=5}\n')
+        if 'logcat' in cmd:
+            assert cmd.startswith('date')
+            age = 900 if 'hdmi' in case else 2
+            return f'1000000\n--------- beginning of main\n  {1000000 - age}.123  10  10 I AM_DEBUG: new fragment 0x1[time:1 start:1 end:2]'
         if cmd.startswith('cmd package'):
             return 'priority=0\ncom.other.home/.Main'
         if cmd.startswith('am start'):
@@ -88,7 +92,7 @@ if len(sys.argv) > 1:
         assert (j['id'], j['title'], j['channel'], length.seconds) == ('j-1', 'Test', '29.1', 300), j
     sys.exit(code)
 
-WANT = dict(ok=0, job=0, from_env=0, up_or_down=0, second_try=0, bad_args=2, no_tv=3, in_use=4, netflix=4, home=4, saver=0, game_home=0, game_home_fresh=4, game_home_plays=4,
+WANT = dict(ok=0, job=0, from_env=0, up_or_down=0, second_try=0, bad_args=2, no_tv=3, in_use=4, netflix=4, home=4, hdmi=4, game_hdmi=4, saver=0, game_home=0, game_home_fresh=4, game_home_plays=4,
             game_netflix=4, game_netflix_plays=4, game_saver_netflix=0, game_saver_fresh=4, game_saver_plays=4, no_picture=5, locked=6, running=6, early=7, empty=8)
 failed = 0
 for case, code in WANT.items():

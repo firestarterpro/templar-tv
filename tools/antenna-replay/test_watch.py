@@ -74,22 +74,23 @@ class WatchTest(unittest.TestCase):
         (self.root / 'jobs').mkdir(exist_ok=True)
         when = lambda t: dt.datetime.fromtimestamp(t).astimezone().isoformat()
         (self.root / 'jobs' / f'{name}.json').write_text(json.dumps(
-            dict(title='Game A at B', start=when(NOW), end=when(NOW + 60 * minutes))))
+            dict(title='Game Heat at Mavericks', station='NBC', start=when(NOW), end=when(NOW + 60 * minutes))))
         if control:
             (self.root / 'jobs' / f'{name}.control.json').write_text(json.dumps(control))
 
     def test_tv_in_use_is_told_at_once_and_only_once(self):
         self.job()
         note = self.root / 'jobs' / 'j.waiting'
-        note.write_text(json.dumps(dict(channel='29.1', reason='in front: com.netflix')))
-        self.assertEqual(self.step(NOW + 5), ['in_use:29.1'])
+        note.write_text(json.dumps(dict(channel='5.1', reason='in front: com.netflix')))
+        self.assertEqual(self.step(NOW + 5), ['in_use:5.1 (NBC)'])
         self.assertEqual(self.step(NOW + 65), [])
         note.unlink()
         self.assertEqual(self.step(NOW + 80, size=5, job='j'), ['started'])
         sent = []
         with mock.patch.object(watch.urllib.request, 'urlopen', lambda r, timeout: sent.append(r) or mock.MagicMock()):
-            watch.post('http://x', 'in_use:29.1', 'Game A at B')
-        self.assertEqual(sent[0].data, b'Game A at B: Put the Toshiba on 29.1 to record the game.')
+            watch.post('http://x', 'in_use:5.1 (NBC)', 'Game Heat at Mavericks')
+            watch.post('http://x', 'started', 'Game Heat at Mavericks')
+        self.assertEqual([r.data for r in sent], [b'Put the Toshiba on 5.1 (NBC) to record Heat at Mavericks.', b'Game Heat at Mavericks: Recording is running.'])
 
     def test_planned_job_that_never_starts(self):
         self.job()

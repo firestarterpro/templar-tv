@@ -133,6 +133,13 @@ def playing():
     return found
 
 
+def on_antenna():
+    """Whether the TV is writing antenna video right now. Live TV in front is not proof: it may show an HDMI input."""
+    now, _, lines = recorder.remote(f"date +%s; logcat -d -v epoch -t 200 {capture.LOG_TAG}:I '*:S'").partition('\n')
+    times = [float(m[1]) for line in lines.splitlines() if 'new fragment' in line and (m := re.match(r'\s*(\d+\.\d+)', line))]
+    return bool(times) and -5 < float(now) - times[-1] < 20
+
+
 def in_use(game=False):
     """A reason to leave the TV alone, or None. A TV left alone on a screensaver is free, and for a game so is one left on Home."""
     t = recorder.remote("dumpsys power | grep -E 'mWakefulness=|mLastUserActivityTime='; dumpsys window | grep mCurrentFocus")
@@ -156,6 +163,8 @@ def in_use(game=False):
         if quiet < QUIET:
             return f'{away}, last button {quiet / 60:.0f} minutes ago'
         return None
+    if not on_antenna():
+        return 'Live TV is in front without antenna video: another input such as HDMI, or no signal'
     if quiet < QUIET and time.time() - quiet > ours() + 20:
         return f'someone pressed a button {quiet / 60:.0f} minutes ago'
 
