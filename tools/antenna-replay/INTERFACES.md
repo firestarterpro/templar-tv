@@ -63,8 +63,8 @@ Take the text of `state` before ` | `. The suffix ` | Possible gap in replay` ca
 | `Recording`, and `bytes` grew in the last 60 s | Recording |
 | `Recording`, and `bytes` has not grown for 60 to 90 s | Stalled. The recorder retries on its own. |
 | `Recording`, and `status.json` is more than 3 minutes old | Failed: the recorder or its machine went down |
-| `Timer ended` | Finished |
-| `Stopped by user` | Stopped, file is usable |
+| `Timer ended` | Finished as planned: the planned end came, or the job's control file stopped it (then `stopped` is set) |
+| `Stopped by user` | Interrupted by hand (Ctrl+C or SIGTERM), file is usable |
 | `Interrupted...`, `Stopped, disk reserve reached` | Failed early, what was saved is usable |
 | `Missed startup...` | Failed, nothing saved |
 
@@ -143,7 +143,7 @@ To change a running job, write `jobs/<id>.control.json` the same way. The record
 {"end": "2027-01-04T23:15:00-06:00", "stop": false, "by": "overtime", "reason": "still on air"}
 ```
 
-`stop: true` ends the job cleanly and keeps its files. An earlier `end` is accepted only if `by` is `owner`.
+`stop: true` ends the job cleanly and keeps its files. It counts as a planned finish: the state is `Timer ended`, the exit code is 0, and `stopped` says who asked and why. If nothing was saved yet, the state is `Stopped by user` and the exit code 8. An earlier `end` is accepted only if `by` is `owner`.
 
 A job writes one ordinary recording folder, with everything described above. `status.json` gains these fields:
 
@@ -152,6 +152,7 @@ A job writes one ordinary recording folder, with everything described above. `st
 | `job` | The job's `id`, or `null` |
 | `planned_end` | Current planned end, with offset. Changes when the job is extended. |
 | `reason` | Why a job was refused or ended early, or `null` |
+| `stopped` | `null`, or `{"by", "reason", "at"}` copied from the control file that stopped the job |
 
 `state` also gains `Paused, not antenna` and `Paused, no signal` (work now), and `Waiting` (before the start) and `Refused` (someone was using the TV, or it overlapped another job).
 

@@ -231,7 +231,7 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
     clock = lambda t=None: dt.datetime.fromtimestamp(t or time.time()).astimezone().isoformat(timespec='seconds')
     status = dict(title=name, start=dt.datetime.now().isoformat(timespec='seconds'), requested_seconds=seconds,
                   stalls=0, gaps=0, files=0, loops=0, stale_pages=0, planned_channel=planned_channel,
-                  job=job, planned_end=clock(time.time() + seconds), reason=None)
+                  job=job, planned_end=clock(time.time() + seconds), reason=None, stopped=None)
 
     def note(text, log='checkpoint.txt'):
         with lock:
@@ -267,8 +267,10 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
         nonlocal ends
         try:
             c = json.loads((LIBRARY / 'jobs' / f'{job}.control.json').read_text(encoding='utf8'))
-            if c.get('stop'):
+            if c.get('stop') and not stop.is_set():
                 status['reason'] = c.get('reason')
+                status['stopped'] = dict(by=c.get('by'), reason=c.get('reason'), at=clock())
+                note(f'Stopped by the control file ({c.get("by")}): {c.get("reason")}')
                 stop.set()
             if c.get('end'):
                 new = dt.datetime.fromisoformat(c['end'])
@@ -390,7 +392,9 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
                 checked = now
                 control()
             if stop.is_set() or (time.time() - ends if ends else now - started - seconds) >= behind:
-                state = 'Stopped by user' if stop.is_set() else 'Timer ended' if before + total else 'Missed startup, no data'
+                # A stop from the control file is a planned finish, status['stopped'] tells who and why.
+                early = stop.is_set() and not (status['stopped'] and before + total)
+                state = 'Stopped by user' if early else 'Timer ended' if before + total else 'Missed startup, no data'
                 break
             if shutil.disk_usage(folder).free < RESERVE:
                 state = 'Stopped, disk reserve reached'

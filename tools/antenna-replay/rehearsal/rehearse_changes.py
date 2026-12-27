@@ -1,6 +1,6 @@
 """Rehearse channel changes on Linux without a TV.
 
-python3 rehearse_changes.py CASE PORT    CASE: change, twice, looped, away, job
+python3 rehearse_changes.py CASE PORT    CASE: change, twice, looped, away, job, stop, interrupt
 An imitation tuner clears the folder on every change, opens file 0 (using the prepared one if it is there),
 removes its name 15 ms later and keeps writing. Prints MATCHES for each part whose bytes are right.
 """
@@ -70,19 +70,28 @@ def tv():
         front.write_text('com.amazon.tv.livetv/Player')
         sent.append(play(stream(2), 60))
         return
-    for i, s in enumerate(dict(change=(25, 60), twice=(24, 22, 60), looped=(45, 60), job=(60,))[case]):
+    for i, s in enumerate(dict(change=(25, 60), twice=(24, 22, 60), looped=(45, 60), job=(60,), stop=(60,), interrupt=(60,))[case]):
         sent.append(play(stream(i), s, 9 * UNIT * 10 if case == 'looped' and i == 0 else None))
 
 
-sent, seconds = [], dict(change=50, twice=70, looped=75, away=105, job=20)[case]
+sent, seconds = [], dict(change=50, twice=70, looped=75, away=105, job=20, stop=55, interrupt=55)[case]
 threading.Thread(target=tv, daemon=True).start()
 if case == 'job':
     import datetime as dt
     (W / 'out/jobs').mkdir(parents=True)
     later = dt.datetime.fromtimestamp(time.time() + 48).astimezone().isoformat()
     (W / 'out/jobs/j1.control.json').write_text(json.dumps(dict(end=later, by='overtime')))
+halt = threading.Event()
+if case == 'stop':          # overtime.py ends the job well before its planned end
+    def ask():
+        time.sleep(30)
+        (W / 'out/jobs').mkdir(parents=True, exist_ok=True)
+        (W / 'out/jobs/j1.control.json').write_text(json.dumps(dict(stop=True, by='overtime', reason='postgame show recorded')))
+    threading.Thread(target=ask, daemon=True).start()
+if case == 'interrupt':     # the same moment, but by hand
+    threading.Timer(30, halt.set).start()
 t = time.time()
-folder = capture.record('changes', seconds, report=lambda *a: None, join=0, start_timeout=20, planned_channel='29.1', job='j1' if case == 'job' else None)
+folder = capture.record('changes', seconds, report=lambda *a: None, join=0, start_timeout=20, planned_channel='29.1', stop=halt, job='j1' if case in ('job', 'stop', 'interrupt') else None)
 print(f'{case}: took {time.time() - t:.0f}s')
 channels = [stream(i) for i in ((1, 2) if case == 'away' else range(3))]
 parts = [folder / 'Recording.ts'] + sorted(folder.glob('Recording-*.ts'))
@@ -94,6 +103,9 @@ for i, p in enumerate(parts):
 print((folder / 'channels.jsonl').read_text().strip())
 print('\n'.join(l for l in (folder / 'checkpoint.txt').read_text().split('\n') if 'held' not in l))
 s = json.loads((folder / 'status.json').read_text())
-print({k: s.get(k) for k in ('state', 'bytes', 'stalls', 'gaps', 'files', 'loops', 'stale_pages', 'sync_events', 'blank_bytes', 'planned_end')})
+print({k: s.get(k) for k in ('state', 'bytes', 'stalls', 'gaps', 'files', 'loops', 'stale_pages', 'sync_events', 'blank_bytes', 'planned_end', 'reason', 'stopped')})
+if case in ('stop', 'interrupt'):
+    want = ('Timer ended', 'overtime') if case == 'stop' else ('Stopped by user', None)
+    print('PLANNED FINISH RIGHT' if (s['state'].split(' | ')[0], (s['stopped'] or {}).get('by')) == want and time.time() - t < 50 else 'WRONG FINISH')
 print('left in the folder:', os.listdir(W / 'd'))
 shutil.rmtree(W)
