@@ -1,7 +1,9 @@
 package com.firestarterpro.templartv.search
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +23,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -29,6 +34,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
@@ -59,10 +66,17 @@ fun UnifiedSearchScreen(
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
 
-    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
+    // The cursor starts after typed-to-open text, so the next key is appended.
+    var field by remember(initialQuery) { mutableStateOf(TextFieldValue(initialQuery, TextRange(initialQuery.length))) }
+    val query = field.text
     var results by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
     var note by remember { mutableStateOf("") }
     var showTmdbSetup by remember { mutableStateOf(false) }
+
+    // Search is drawn over the home screen: it has to take focus, keep it, and take Back.
+    val fieldFocus = remember { FocusRequester() }
+    BackHandler { onDismiss() }
+    LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() } }
 
     LaunchedEffect(query) {
         if (query.isBlank()) {
@@ -116,7 +130,9 @@ fun UnifiedSearchScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0E1117))
-            .padding(28.dp),
+            .padding(28.dp)
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -134,17 +150,23 @@ fun UnifiedSearchScreen(
         }
 
         BasicTextField(
-            value = query,
-            onValueChange = { query = it },
+            value = field,
+            onValueChange = { field = it },
             singleLine = true,
             textStyle = MaterialTheme.typography.titleMedium.copy(color = Color.White),
             modifier = Modifier
                 .fillMaxWidth()
+                .focusRequester(fieldFocus)
                 .background(Color(0xFF1A202C))
                 .padding(14.dp)
                 .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
-                        focusManager.moveFocus(FocusDirection.Down)
+                    val direction = when (ev.key) {
+                        Key.DirectionDown -> FocusDirection.Down
+                        Key.DirectionUp -> FocusDirection.Up
+                        else -> null
+                    }
+                    if (ev.type == KeyEventType.KeyDown && direction != null) {
+                        focusManager.moveFocus(direction)
                         true
                     } else {
                         false

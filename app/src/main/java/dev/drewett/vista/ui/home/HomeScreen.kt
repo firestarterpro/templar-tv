@@ -156,6 +156,15 @@ fun HomeScreen(
             contentFocus = contentFocus,
         )
 
+        val closeSearch: () -> Unit = {
+            searchOpen = false
+            searchInitialQuery = ""
+            // Focus was inside Search, so hand it back to the top bar once Search is gone.
+            scope.launch {
+                withFrameNanos { }
+                runCatching { topBarFocus.requestFocus() }
+            }
+        }
         if (searchOpen) {
             if (com.firestarterpro.templartv.FeatureFlags.isEnabled(context, com.firestarterpro.templartv.Flag.UNIFIED_SEARCH)) {
                 com.firestarterpro.templartv.search.UnifiedSearchScreen(
@@ -164,7 +173,7 @@ fun HomeScreen(
                     initialQuery = searchInitialQuery,
                     onLaunchApp = viewModel::launch,
                     onLaunchContent = viewModel::launchContent,
-                    onDismiss = { searchOpen = false; searchInitialQuery = "" },
+                    onDismiss = closeSearch,
                 )
             } else {
                 SearchScreen(
@@ -172,7 +181,7 @@ fun HomeScreen(
                     content = allContent,
                     onLaunchApp = viewModel::launch,
                     onLaunchContent = viewModel::launchContent,
-                    onDismiss = { searchOpen = false; searchInitialQuery = "" },
+                    onDismiss = closeSearch,
                 )
             }
         }
