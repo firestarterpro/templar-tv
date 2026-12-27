@@ -62,6 +62,9 @@ class PlayerControls(
     private val bookmarks = Bookmarks(activity)
     private val keys = RemoteKeys()
     private val dialpad = Dialpad()
+    private val dial = DialSpin()
+    /** Whether the video was playing when this spin of the dial began. */
+    private var playingBeforeSpin = false
     private var dialAskedAt = 0L
     private val furthest = FurthestSpot()
     private val audio = activity.getSystemService(AudioManager::class.java)
@@ -263,7 +266,8 @@ class PlayerControls(
         }
         val turned = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
         if (turned != 0f) {
-            dialpad.turn(turned)
+            if (!dial.goesOn(event.eventTime)) playingBeforeSpin = p.playWhenReady
+            dial.turn(turned, event.eventTime, p.duration.takeIf { it != C.TIME_UNSET } ?: 0L, kind != PlayKind.MUSIC)
             handler.removeCallbacks(dialTurn)
             dialTurn(p)
         }
@@ -293,24 +297,39 @@ class PlayerControls(
 
     private val dialTurn = Runnable { player?.let { dialTurn(it) } }
 
-    /** Jumps by all clicks at once when the last jump is on screen, so a fast turn still shows pictures. */
+    /** Moves by everything turned so far once the last move is on screen, so a fast spin still shows pictures. */
     private fun dialTurn(p: ExoPlayer) {
-        if (!dialpad.waiting) return
+        if (!dial.waiting) return
         val now = SystemClock.uptimeMillis()
         val waited = now - dialAskedAt
-        val preset = dialpad.preset
-        val byFrame = preset.frame && kind != PlayKind.MUSIC
-        val busy = if (byFrame) !frames.settled else p.playbackState == Player.STATE_BUFFERING
+        val busy = p.playbackState == Player.STATE_BUFFERING || (dial.byFrame && !frames.settled)
         if (waited < DIAL_TICK_MS || (busy && waited < DIAL_WAIT_MS)) {
             handler.postDelayed(dialTurn, DIAL_TICK_MS)
             return
         }
         dialAskedAt = now
-        val clicks = dialpad.takeClicks()
         furthest.saw(p.currentPosition)
-        if (byFrame) return stepFrames(p, clicks)
-        // Music has no pictures to step through.
-        jumpBy(p, clicks * preset.seconds.coerceAtLeast(1))
+        when (val move = dial.take()) {
+            is DialMove.Frames -> stepFrames(p, move.count)
+            is DialMove.Jump -> dialJump(p, move)
+            null -> Unit
+        }
+    }
+
+    /** Small moves hold the picture, like single pictures do. Big ones play on if the video was playing. */
+    private fun dialJump(p: ExoPlayer, move: DialMove.Jump) {
+        if (!canJump(p)) return
+        val from = p.currentPosition
+        val end = lastSpot(p, 0L)
+        val target = (from + move.ms).coerceIn(0L, end.coerceAtLeast(from))
+        frames.jumped()
+        // At the end it waits, so that a hard spin doesn't start the next video.
+        p.playWhenReady = target < end && playingBeforeSpin && (move.coarse || kind == PlayKind.MUSIC)
+        p.seekTo(target)
+        overlay.peek()
+        overlay.setTime(target, p.duration, p.bufferedPosition)
+        val arrow = if (move.ms > 0) "»" else "«"
+        overlay.say("$arrow  ${if (move.coarse) com.firestarterpro.templartv.jellyfin.ResumeQuestion.clock(target) else preciseClock(target)}")
     }
 
     // ---- remote ----
@@ -486,18 +505,15 @@ class PlayerControls(
     private val slowNow get() = replay.active || speed < 1f
 
     private fun dialSpeed(p: ExoPlayer) {
-        changeSpeed(if (slowNow) 1f else dialpad.preset.slow)
+        changeSpeed(if (slowNow) 1f else dialpad.slowSpeed)
         start(p)
         overlay.peek()
     }
 
     private fun dialSlow(p: ExoPlayer) {
-        val preset = dialpad.nextPreset(slowNow)
-        changeSpeed(preset.slow)
+        changeSpeed(dialpad.nextSlowSpeed(slowNow))
         start(p)
         overlay.peek()
-        val step = if (preset.frame && kind == PlayKind.MUSIC) "1 second" else preset.label
-        overlay.say("${Speeds.label(preset.slow)}   Dial: $step")
     }
 
     private fun replayOrReturn(p: ExoPlayer) {
@@ -548,6 +564,7 @@ class PlayerControls(
     private fun dropHold() {
         keys.cancel()
         dialpad.cancel()
+        dial.clear()
         handler.removeCallbacks(dialpadHold)
         scrub = null
         jog = null
