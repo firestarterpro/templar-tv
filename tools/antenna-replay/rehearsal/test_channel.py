@@ -30,8 +30,18 @@ if len(sys.argv) > 1:
             elif k == rc.SELECT:
                 tv.update(tuned=rows[tv['at']], guide=False)
             return ''
-        out = 'mWakefulness=Awake\nmLastUserActivityTime=5 (%d ms ago)\n' % (60_000 if case == 'in_use' else 9_000_000)
-        app = 'com.netflix' if case == 'netflix' else 'com.amazon.tv.livetv'
+        if cmd.startswith('dumpsys media_session'):
+            return ('  Session x\n    package=com.netflix\n    state=PlaybackState {state=3, position=5}\n' if 'plays' in case else
+                    '  Session x\n    package=com.netflix\n    state=PlaybackState {state=2, position=5}\n')
+        if cmd.startswith('cmd package'):
+            return 'priority=0\ncom.other.home/.Main'
+        if cmd.startswith('am start'):
+            tv['live'] = True
+            return ''
+        out = 'mWakefulness=%s\nmLastUserActivityTime=5 (%d ms ago)\n' % (
+            'Dreaming' if 'saver' in case else 'Awake', 60_000 if case == 'in_use' or 'fresh' in case else 9_000_000)
+        app = ('com.amazon.tv.livetv' if tv.get('live') else 'com.netflix' if 'netflix' in case else
+               'com.other.home' if 'home' in case else 'com.amazon.tv.livetv')
         return out + 'mCurrentFocus=' + app + ('/GuideActivity' if tv['guide'] else '/Player')
 
     def record(title, seconds, stop, report, join, key, planned_channel, job):
@@ -60,19 +70,26 @@ if len(sys.argv) > 1:
         (lib / 'other/status.json').write_text('{"state": "Recording"}')
     if case == 'locked':
         held = rc.lock()
-    sys.argv[1:] = ['--minutes', '5', '--title', 'Test'] + ([] if case == 'from_env' else ['--channel', '5.1' if case == 'up_or_down' else '29.1'])
-    if case == 'job':
+    sys.argv[1:] = ['--minutes', '5', '--title', 'Game A at B' if case.startswith('game') else 'Test'] + ([] if case == 'from_env' else ['--channel', '5.1' if case == 'up_or_down' else '29.1'])
+    if case in ('job', 'netflix', 'game_home'):
+        if case == 'game_home':
+            rc.waiting('j-1', '29.1', 'left from the last try')
         sys.argv += ['--job', 'j-1']
     if case == 'bad_args':
         sys.argv[1:] = ['--channel', 'KFAA', '--minutes', '5', '--title', 'x']
     code = rc.main()
+    if case == 'netflix':
+        assert 'com.netflix' in json.loads((lib / 'jobs/j-1.waiting').read_text())['reason']
+    if case == 'game_home':
+        assert not (lib / 'jobs/j-1.waiting').exists()
     if case == 'job':
         j = json.loads((lib / 'jobs/j-1.json').read_text())
         length = rc.dt.datetime.fromisoformat(j['end']) - rc.dt.datetime.fromisoformat(j['start'])
         assert (j['id'], j['title'], j['channel'], length.seconds) == ('j-1', 'Test', '29.1', 300), j
     sys.exit(code)
 
-WANT = dict(ok=0, job=0, from_env=0, up_or_down=0, second_try=0, bad_args=2, no_tv=3, in_use=4, netflix=4, no_picture=5, locked=6, running=6, early=7, empty=8)
+WANT = dict(ok=0, job=0, from_env=0, up_or_down=0, second_try=0, bad_args=2, no_tv=3, in_use=4, netflix=4, home=4, saver=0, game_home=0, game_home_fresh=4, game_home_plays=4,
+            game_netflix=4, game_netflix_plays=4, game_saver_netflix=0, game_saver_fresh=4, game_saver_plays=4, no_picture=5, locked=6, running=6, early=7, empty=8)
 failed = 0
 for case, code in WANT.items():
     with tempfile.TemporaryDirectory() as d:

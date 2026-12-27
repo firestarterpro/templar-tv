@@ -134,7 +134,8 @@ A job is one planned recording. It keeps going through channel changes. To reque
 - Times always carry a UTC offset. The recording machine may run on UTC.
 - `id` uses letters, digits and `-`, and must be unique.
 - `channel` is the number shown in the TV's Guide. The job tunes once, at the start, and never again.
-- If someone is using the TV at the start, the job doesn't take it over. It is refused, with a `reason`.
+- If someone is using the TV at the start, the job doesn't take it over. `record_channel.py` exits with 4 and leaves the reason, with the app in front, in `jobs/<id>.waiting`. The scheduler tries again every minute until the end time, and the note goes once a start is let through.
+- Free means: off, on the antenna, or on a screensaver, the last two with no button pressed for 20 minutes. For a title starting with `Game ` the Home screen counts too. Anything playing in another app is never idle. Home and screensaver are tested with an imitation TV only.
 - Two jobs must not overlap. The later one is refused.
 
 To change a running job, write `jobs/<id>.control.json` the same way. The recorder checks it every 5 seconds, and the last write wins. The end can move to at most 12 hours after the start:

@@ -35,6 +35,7 @@ ALERTS = {
     'off_antenna': ('You are missing the recording', 'Paused: the TV is showing an app, another input, or is off.', 'high', 'warning'),
     'no_signal':   ('You are missing the recording', 'Paused: the antenna has no signal.', 'high', 'warning'),
     'refused':     ('Recording refused', 'The TV was in use, or two recordings overlap.', 'high', 'warning'),
+    'in_use':      ('The TV is in use', 'Put the Toshiba on {channel} to record the game.', 'urgent', 'rotating_light'),
     'tv_lost':     ('TV not answering', 'The recorder cannot reach the Toshiba.', 'high', 'warning'),
     'tv_back':     ('TV is back', 'The Toshiba is answering again.', 'low', 'white_check_mark'),
 }
@@ -67,7 +68,9 @@ def ping(host):
 
 
 def post(url, kind, title):
+    kind, _, channel = kind.partition(':')      # such as in_use:29.1
     heading, sentence, priority, tag = ALERTS[kind]
+    sentence = sentence.format(channel=channel)
     request = urllib.request.Request(url, f'{title}: {sentence}'.encode(), method='POST',
                                      headers={'Title': heading, 'Priority': priority, 'Tags': tag})
     urllib.request.urlopen(request, timeout=10).read()
@@ -89,7 +92,7 @@ class Watcher:
         self.library, self.state_file, self.send = Path(library), Path(state_file), send
         self.tv, self.reach, self.arm = tv, reach, arm
         self.state = read_json(self.state_file, {})
-        for key, empty in (('runs', {}), ('missed', []), ('outbox', []), ('tv', {})):
+        for key, empty in (('runs', {}), ('missed', []), ('told', []), ('outbox', []), ('tv', {})):
             self.state.setdefault(key, empty)
 
     def alert(self, kind, title, now):
@@ -188,6 +191,11 @@ class Watcher:
                 continue
             near = near or start - 900 <= now <= end
             key = f"{path.stem} {job['start']}"
+            wait = read_json(path.with_name(path.stem + '.waiting'), {})
+            if wait and key not in self.state['told'] and start - EARLY <= now < end:
+                self.state['told'].append(key)
+                channel = re.sub(r'[^\d.]', '', str(wait.get('channel', '')))
+                self.alert(f'in_use:{channel}', job.get('title'), now)
             if key in self.state['missed'] or not start + GRACE <= now < end:
                 continue
             if not any(wanted == path.stem or size and start - EARLY <= began <= now for began, size, wanted in runs):

@@ -16,7 +16,6 @@ Settings (environment):
   ANTENNA_STATE       folder for schedule.json, jobs.json and the optional overrides.json.
   ANTENNA_EARLY_MIN   minutes to start before tip-off (35, the pregame show).
   ANTENNA_FEED        another schedule address, such as a file:// made up for a rehearsal.
-  ANTENNA_SKIP_IN_USE 1 to give up when the TV is in use, instead of trying again until it is free.
   ANTENNA_GAME_MIN    length of a game recording, counted from the early start (225).
 
 A KFAA game whose recording failed, never started or has real gaps gets a backup from a re-air
@@ -233,8 +232,6 @@ def attempt(game, job, end):
     # Stopped by user counts as done, so a deliberate stop is never restarted.
     job['complete'] = bool(job['parts']) and (code == 0 or last.startswith('Stopped by user'))
     job['last_exit'] = code
-    if code == 4 and os.getenv('ANTENNA_SKIP_IN_USE') == '1':
-        job['complete'] = True      # watch.py reports that nothing is being recorded
     if not job['complete']:
         job['retry_after'] = (now() + dt.timedelta(seconds=300 if code in SLOW_RETRY else 60)).isoformat()
     save_job(game, job)

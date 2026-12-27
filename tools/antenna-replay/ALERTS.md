@@ -9,12 +9,13 @@
 | Stopped | Ends early, the drive fills, or `status.json` goes silent for 3 minutes | Urgent |
 | Stalled, recording again | No new data for 90 s, then data returns | High |
 | Missing the recording | Paused for 3 minutes: the TV left the antenna, or no signal | High |
+| The TV is in use | A job can't start because of what the TV is showing. Sent once, at the first try. It keeps trying every minute | Urgent |
 | Refused | A job can't run | High |
 | Lost contact | The watcher itself stops checking in for 5 minutes during a recording | Urgent |
 | Gap | The recorder reports lost video | Normal |
 | TV not answering, TV is back | 3 failed pings while recording or about to | High |
 
-Messages hold a fixed sentence and the recording title. No log text, errors or anything from the broadcast is sent.
+Messages hold a fixed sentence and the recording title, and the channel when the TV is in use. No log text, errors or anything from the broadcast is sent.
 
 ## Run
 

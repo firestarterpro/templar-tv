@@ -1,5 +1,6 @@
 import datetime as dt, json, os, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 import watch
 
 NOW = 1_800_000_000.0
@@ -76,6 +77,19 @@ class WatchTest(unittest.TestCase):
             dict(title='Game A at B', start=when(NOW), end=when(NOW + 60 * minutes))))
         if control:
             (self.root / 'jobs' / f'{name}.control.json').write_text(json.dumps(control))
+
+    def test_tv_in_use_is_told_at_once_and_only_once(self):
+        self.job()
+        note = self.root / 'jobs' / 'j.waiting'
+        note.write_text(json.dumps(dict(channel='29.1', reason='in front: com.netflix')))
+        self.assertEqual(self.step(NOW + 5), ['in_use:29.1'])
+        self.assertEqual(self.step(NOW + 65), [])
+        note.unlink()
+        self.assertEqual(self.step(NOW + 80, size=5, job='j'), ['started'])
+        sent = []
+        with mock.patch.object(watch.urllib.request, 'urlopen', lambda r, timeout: sent.append(r) or mock.MagicMock()):
+            watch.post('http://x', 'in_use:29.1', 'Game A at B')
+        self.assertEqual(sent[0].data, b'Game A at B: Put the Toshiba on 29.1 to record the game.')
 
     def test_planned_job_that_never_starts(self):
         self.job()

@@ -20,6 +20,7 @@ QUIET = 20 * 60          # seconds without a button press before the TV counts a
 BOX = (104, 252, 552, 700)   # the highlighted channel's tile on the TV's 1920x1080 Guide
 GUIDE, SELECT, UP, DOWN, WAKE = 172, 23, 19, 20, 224
 LIVE = 'com.amazon.tv.livetv'
+HOMES = ('com.amazon.tv.launcher', 'com.amazon.firehomestarter')     # besides the one the TV names itself
 
 
 class Stop(Exception):
@@ -69,6 +70,18 @@ def write_job(job, title, channel, end):
     new.replace(path)
 
 
+def waiting(job, channel, why=None):
+    """Note in jobs/<id>.waiting that the TV is in use, for watch.py. Without a reason, remove the note."""
+    path = capture.LIBRARY / 'jobs' / f'{job}.waiting'
+    if why is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(exist_ok=True)
+    new = path.with_suffix('.tmp')
+    new.write_text(json.dumps(dict(at=dt.datetime.now().astimezone().isoformat(timespec='seconds'), channel=channel, reason=why)), encoding='utf8')
+    new.replace(path)
+
+
 def reach():
     for _ in range(4):
         try:
@@ -103,15 +116,46 @@ def ours(set_now=False):
         return 0.0
 
 
-def in_use():
-    """A reason to leave the TV alone, or None."""
+def app_in(text):
+    """The package in front, from dumpsys window."""
+    m = re.search(r'mCurrentFocus=.*?([\w.]+)/', text)
+    return m[1] if m else ''
+
+
+def playing():
+    """Apps other than live TV that are playing something."""
+    found, app = set(), ''
+    for line in recorder.remote('dumpsys media_session').splitlines():
+        if m := re.search(r'package=([\w.]+)', line):
+            app = m[1]
+        if re.search(r'state=PlaybackState \{state=(3|PLAYING)\b', line) and app != LIVE:
+            found.add(app or 'an app')
+    return found
+
+
+def in_use(game=False):
+    """A reason to leave the TV alone, or None. A TV left alone on a screensaver is free, and for a game so is one left on Home."""
     t = recorder.remote("dumpsys power | grep -E 'mWakefulness=|mLastUserActivityTime='; dumpsys window | grep mCurrentFocus")
-    if 'mWakefulness=Awake' not in t:
+    saver = 'mWakefulness=Dreaming' in t
+    if 'mWakefulness=Awake' not in t and not saver:
         return None
-    if LIVE not in t:
-        return 'the TV is on and not showing the antenna'
     m = re.search(r'mLastUserActivityTime=\d+ \((\d+) ms', t)
     quiet = int(m[1]) / 1000 if m else 0
+    app = app_in(t)
+    if saver or app != LIVE:
+        front = 'a screensaver' if saver else app or 'an unknown screen'
+        away = f'the TV is on and not showing the antenna, in front: {front}'
+        if not saver:
+            if not game:
+                return away
+            home = recorder.remote('cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME')
+            if app not in HOMES and not (app and f'{app}/' in home):
+                return away
+        if on := playing():
+            return f'{away}, playing: {", ".join(sorted(on))}'
+        if quiet < QUIET:
+            return f'{away}, last button {quiet / 60:.0f} minutes ago'
+        return None
     if quiet < QUIET and time.time() - quiet > ours() + 20:
         return f'someone pressed a button {quiet / 60:.0f} minutes ago'
 
@@ -199,7 +243,10 @@ def tune(channel):
 def run(channel, minutes, title, stop, job=None):
     held = lock()
     reach()
-    if why := in_use():
+    why = in_use(title.startswith('Game '))
+    if job:
+        waiting(job, channel, why)
+    if why:
         raise Stop(IN_USE, why)
     end, shown = time.time() + minutes * 60, [None, 0, '']
     if job:
