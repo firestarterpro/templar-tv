@@ -144,9 +144,9 @@ def same(a, b):
 def highlight(picture, rows=80):
     """Open the Guide and move to the channel. True only when its picture is recognised.
 
-    The TV opens the list at the favourites, and it wraps around at both ends."""
-    if 'GuideActivity' not in focus():
-        key(GUIDE, 3)
+    The Guide opens on the channel that is tuned, and the list wraps around at both ends.
+    Favourites sit together, so look close by first."""
+    key(GUIDE, 3)       # also when it is open already: this goes back to the tuned channel
     for _ in range(15):
         if 'GuideActivity' in focus():
             break
@@ -156,9 +156,9 @@ def highlight(picture, rows=80):
         if same(now, picture):
             return True
         time.sleep(2)
-    for step in (DOWN, UP):
+    for step, most in ((UP, 3), (DOWN, rows), (UP, rows)):
         repeats = 0
-        for _ in range(rows):
+        for _ in range(most):
             key(step, 1.5)
             last, now = now, tile()
             if same(now, picture):
