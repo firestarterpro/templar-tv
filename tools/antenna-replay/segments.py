@@ -19,13 +19,14 @@ import argparse, collections, datetime as dt, json, os, re, statistics, time, ur
 from pathlib import Path
 
 API = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/'
-VERSION = 'segments 2'
+VERSION = 'segments 3'
 GUESS_DELAY = 10          # estimate: seconds from a play to the same moment in the video
 DELAYS = range(-30, 181)  # searched when lining up
 LAG = 8                   # estimate: seconds from a timeout call until the score graphic goes
 EARLY, LATE = 6, 25       # how far a break may start from the expected moment and still match
 NEEDED, SHARE, LEAD_OVER = 3, 0.5, 2
-Play = collections.namedtuple('Play', 'at period kind score detail', defaults=('', ''))
+NEARBY = 5                # matched breaks used for the delay around one moment
+Play = collections.namedtuple('Play', 'at period kind score detail left', defaults=('', '', None))
 
 
 def ordinal(n):
@@ -78,6 +79,12 @@ def detail_of(kind, type_text, text):
     return ''
 
 
+def seconds_left(text):
+    """'7:46' or '38.8' to seconds, None when unreadable."""
+    m = re.fullmatch(r'(?:(\d+):)?(\d+(?:\.\d+)?)', text or '')
+    return int(m[1] or 0) * 60 + float(m[2]) if m else None
+
+
 def strip_plays(summary):
     """[Play] in time order, keeping only what the labels need."""
     teams = {}
@@ -94,7 +101,8 @@ def strip_plays(summary):
             if teams.get('away') and teams.get('home') and 'awayScore' in p and 'homeScore' in p:
                 score = f"{teams['away']} {p['awayScore']}, {teams['home']} {p['homeScore']}"
             out.append(Play(epoch(p['wallclock']), int(p['period']['number']), kind, score,
-                            detail_of(kind, type_text, text)))
+                            detail_of(kind, type_text, text),
+                            seconds_left((p.get('clock') or {}).get('displayValue'))))
         except (KeyError, TypeError, ValueError):
             continue
     return sorted(out, key=lambda x: x.at)
@@ -127,6 +135,12 @@ def find_event(title, start, fetch=get):
 
 # ---- labels, in clock time ----
 
+def period_start(first):
+    """The first logged play is often a shot well into the period; the game clock says how far."""
+    length = 720 if first.period <= 4 else 300
+    return first.at - (length - first.left) if first.left is not None and 0 <= length - first.left <= 60 else first.at
+
+
 def labels(plays, final=False):
     """[{kind, label, start, end, sure}] in real time.
 
@@ -134,7 +148,7 @@ def labels(plays, final=False):
     """
     if not plays:
         return []
-    out = [dict(kind='pregame', label='Pregame', start=None, end=plays[0].at, sure=0.9)]
+    out = [dict(kind='pregame', label='Pregame', start=None, end=period_start(plays[0]), sure=0.9)]
 
     def add(kind, label, start, end, sure, score=''):
         if end is None or end > start:
@@ -145,11 +159,12 @@ def labels(plays, final=False):
     for p in plays:
         first, last = periods.get(p.period, (p, p))
         periods[p.period] = (min(first, p, key=lambda x: x.at), max(last, p, key=lambda x: x.at))
+    begins = {n: period_start(first) for n, (first, _) in periods.items()}
     for n, (first, last) in sorted(periods.items()):
-        add('quarter' if n <= 4 else 'overtime', period_name(n), first.at, last.at, 0.9)
+        add('quarter' if n <= 4 else 'overtime', period_name(n), begins[n], last.at, 0.9)
         if n + 1 in periods:
             kind, label = ('halftime', 'Halftime') if n == 2 else ('break', f'End of {period_name(n)}')
-            add(kind, label, last.at, periods[n + 1][0].at, 0.9, last.score)
+            add(kind, label, last.at, begins[n + 1], 0.9, last.score)
     if final:
         add('postgame', 'Postgame', plays[-1].at, None, 0.9, f'Final {plays[-1].score}' if plays[-1].score else '')
 
@@ -157,26 +172,41 @@ def labels(plays, final=False):
     while i < len(plays):
         play = plays[i]
         previous = plays[i - 1] if i else play
-        after = plays[i + 1].at if i + 1 < len(plays) else play.at + 60
         j = i
         while play.kind in ('freethrow', 'review') and j + 1 < len(plays) and plays[j + 1].kind == play.kind:
             j += 1
         group = plays[i:j + 1]
         if play.kind == 'freethrow':           # the score is the one before the first shot
             who = ' and '.join(dict.fromkeys(p.detail for p in group if p.detail))
-            add('freethrows', f'Free throws, {who}' if who else 'Free throws',
-                max(previous.at, play.at - 20), group[-1].at + 5, 0.8, previous.score)
+            start, end = max(previous.at, play.at - 20), group[-1].at + 5
+            trip = out[-1]                     # a rebound is logged between the shots after a miss
+            if who and trip['kind'] == 'freethrows' and f'Free throws, {who}' == trip['label'].split(' · ')[0] \
+                    and start <= trip['end']:
+                trip['end'] = max(trip['end'], end)
+            else:
+                add('freethrows', f'Free throws, {who}' if who else 'Free throws', start, end, 0.8, previous.score)
         elif play.kind == 'timeout':
+            # a challenge, or a play logged in the same second, does not end it
+            after = next((p.at for p in plays[i + 1:] if p.at > play.at and p.kind != 'review'), play.at + 60)
             add('timeout', play.detail or 'Timeout', play.at, min(after, play.at + 300), 0.8, play.score)
-        elif play.kind == 'review':            # logged around the ruling: the edges are rough
+        elif play.kind == 'review':            # logged near its start, never its end: runs to the next play
             after = plays[j + 1].at if j + 1 < len(plays) else group[-1].at + 60
             add('review', group[-1].detail or 'Official review', max(previous.at, play.at - 150),
-                min(after, group[-1].at + 60), 0.6, group[-1].score)
+                min(after, group[-1].at + 300), 0.6, group[-1].score)
         i = j + 1
     return out
 
 
 # ---- lining up with the video ----
+
+def real_breaks(found):
+    """Breaks worth trusting from a commercials file. The score graphic also goes away for replays,
+    huddles and studio talk, so once a full pass has looked for spots, a weak break needs two of them."""
+    marks = found.get('marks', [])
+    if not found.get('complete'):
+        return marks
+    return [b for b in marks if b.get('confidence', 0) >= 0.9 or len(b.get('ads', [])) >= 2]
+
 
 def anchors(plays):
     """Real times after which a commercial break normally starts."""
@@ -212,7 +242,7 @@ def align(plays, began, breaks):
 
     def delay_of(t):
         """The delay at the nearest matched moments, so a small gap in the recording is followed."""
-        near = sorted(found, key=lambda a: abs(a - (t - began)))[:3]
+        near = sorted(found, key=lambda a: abs(a - (t - began)))[:NEARBY]
         return statistics.median(found[a] for a in near) if near else middle
     return delay_of, True
 
@@ -321,7 +351,7 @@ def published(video, folder):
 
 
 def run(video, plays, info, sidecar=None, final=False):
-    breaks = read_json(video.parent / 'marks' / f"commercials-{info['part']}.json").get('marks', [])
+    breaks = real_breaks(read_json(video.parent / 'marks' / f"commercials-{info['part']}.json"))
     marks, trusted = place(labels(plays, final), plays, info['began'], breaks, info['length'], info['gaps'])
     out = video.parent / 'marks' / f"segments-{info['part']}.json"
     out.parent.mkdir(exist_ok=True)

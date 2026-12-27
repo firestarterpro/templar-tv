@@ -97,6 +97,31 @@ class Labels(unittest.TestCase):
         want = [p for p in plays if p[2] == 'timeout'][-1][0] - T0 + 18
         self.assertAlmostEqual(last['start'], want, delta=4)
 
+    def test_quarter_starts_from_the_game_clock(self):
+        plays = [s.Play(T0, 1, 'play', 'A 0, B 0', '', 720), s.Play(T0 + 1700, 1, 'end', 'A 1, B 2', '', 0),
+                 s.Play(T0 + 1880, 2, 'play', 'A 1, B 2', '', 699), s.Play(T0 + 1900, 2, 'play', 'A 1, B 2', '', 690)]
+        items = {i['kind'] + i['label'][:3]: i for i in s.labels(plays)}
+        self.assertEqual(items['quarter2nd']['start'], T0 + 1859)
+        self.assertEqual(items['breakEnd']['end'], T0 + 1859)
+        self.assertEqual([s.seconds_left(x) for x in ('7:46', '38.8', '', None)], [466, 38.8, None, None])
+
+    def test_one_trip_and_challenge_timeouts(self):
+        plays = [s.Play(T0, 1, 'play', 'A 0, B 0'), s.Play(T0 + 100, 1, 'freethrow', '', 'Sam Doe'),
+                 s.Play(T0 + 101, 1, 'play'), s.Play(T0 + 118, 1, 'freethrow', '', 'Sam Doe'),
+                 s.Play(T0 + 300, 1, 'timeout', '', 'Timeout, Owls'), s.Play(T0 + 300, 1, 'play'),
+                 s.Play(T0 + 325, 1, 'review'), s.Play(T0 + 500, 1, 'play')]
+        items = s.labels(plays)
+        trips = [i for i in items if i['kind'] == 'freethrows']
+        self.assertEqual([(i['start'], i['end']) for i in trips], [(T0 + 80, T0 + 123)])
+        stop = next(i for i in items if i['kind'] == 'timeout')
+        self.assertEqual((stop['start'], stop['end']), (T0 + 300, T0 + 500))
+
+    def test_replays_are_not_commercials(self):
+        marks = [dict(start=1, confidence=0.7, ads=[]), dict(start=2, confidence=0.7, ads=[4, 5]),
+                 dict(start=3, confidence=0.9, ads=[])]
+        self.assertEqual([b['start'] for b in s.real_breaks(dict(complete=True, marks=marks))], [2, 3])
+        self.assertEqual(len(s.real_breaks(dict(complete=False, marks=marks))), 3)
+
     def test_files_and_shortest_caption_wins(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / '2027-01-15 08-00-00 Game Alpha at Beta'
