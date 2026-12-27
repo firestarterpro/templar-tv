@@ -1,6 +1,7 @@
 package com.firestarterpro.templartv.jellyfin
 
 import android.content.Context
+import com.firestarterpro.templartv.player.Breaks
 import com.firestarterpro.templartv.player.Marker
 import com.firestarterpro.templartv.player.Markers
 import com.firestarterpro.templartv.player.PlayerInfo
@@ -132,6 +133,9 @@ object JellyfinClient {
             val libs = pickLibraries(all, kind)
             val q = "IncludeItemTypes=${kind.itemType}&Recursive=true&SortBy=SortName"
             if (kind == JellyfinKind.SPORTS) {
+                // A game still being recorded may not be listed yet, so the server is asked to look. It does that
+                // in its own time; a failure only means waiting for the server's own check.
+                libs.forEach { runCatching { request("POST", "$base/Items/${it.id}/Refresh?Recursive=true", key, null) } }
                 // No server-wide fallback here: without a Sports library that would list family videos.
                 val games = libs.flatMap { fetch(config, uid, "$q&ParentId=${it.id}") }
                 return@runCatching RecordingNames.arrange(games).map { it.copy(imageUrl = "") }
@@ -182,9 +186,44 @@ object JellyfinClient {
         }
     }
 
+    /** How big the file behind a stream is right now, or null when the server doesn't say. */
+    suspend fun streamBytes(config: JellyfinConfig, url: String): Long? = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = URL(url).openConnection() as HttpURLConnection
+            try {
+                c.connectTimeout = 6_000
+                c.readTimeout = 15_000
+                c.setRequestProperty("Authorization", authHeader(config.apiKey))
+                c.setRequestProperty("Range", "bytes=0-0")
+                // Never read the body unless the range was honoured: that would be the whole file.
+                if (c.responseCode == 206) GrowingRecording.totalBytes(c.getHeaderField("Content-Range")) else null
+            } finally {
+                c.disconnect()
+            }
+        }.getOrNull()
+    }
+
     /** Chapters of a video, and which show it belongs to. */
     suspend fun playerInfo(config: JellyfinConfig, itemId: String): Result<PlayerInfo> = withContext(Dispatchers.IO) {
         runCatching { Markers.info(JSONObject(get("${config.serverUrl}/Items/$itemId?userId=${userId(config)}", config.apiKey))) }
+    }
+
+    /** The commercial breaks listed for a recording, or null when the server has no list for it. */
+    suspend fun breaks(config: JellyfinConfig, itemId: String): Result<List<Marker>?> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = config.serverUrl
+            val item = JSONObject(get("$base/Items/$itemId?userId=${userId(config)}", config.apiKey))
+            val track = Breaks.track(item) ?: return@runCatching null
+            Breaks.parse(get("$base/Videos/$itemId/${track.sourceId}/Subtitles/${track.index}/Stream.srt", config.apiKey))
+        }
+    }
+
+    /** Asks the server to look at one item again, so a file added beside it gets listed. */
+    suspend fun refreshItem(config: JellyfinConfig, itemId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            request("POST", "${config.serverUrl}/Items/$itemId/Refresh", config.apiKey, null)
+            Unit
+        }
     }
 
     /** Where the intro is, or null when the server doesn't know. */

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.Gravity
 import android.view.MotionEvent
@@ -15,6 +16,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -37,6 +39,7 @@ import com.firestarterpro.templartv.player.PlayerSound
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -64,6 +67,14 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
     private var spots = QueueSpots(LongArray(0), LongArray(0))
     private val gate = SaveGate()
     private var toldCannotSeek = false
+
+    /** Set while a video plays: it may be a recording that is still being made. */
+    private var growing: GrowingRecording? = null
+    private var following: Job? = null
+    /** Videos the server has been asked to look at again because they had no commercial list. */
+    private val askedForBreaks = HashSet<String>()
+    /** It paused only because it reached the end the player knew of, so more of it plays on. */
+    private var stoppedAtKnownEnd = false
 
     /** The new controls, or null while that switch is off and the player brings its own. */
     private var controls: PlayerControls? = null
@@ -205,7 +216,10 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
                         Toast.LENGTH_LONG,
                     ).show()
                 }
-                if (playbackState == Player.STATE_ENDED) markFinished(p.currentMediaItemIndex)
+                if (playbackState == Player.STATE_ENDED) ended(p)
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                stoppedAtKnownEnd = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
             }
             override fun onPositionDiscontinuity(
                 oldPosition: Player.PositionInfo,
@@ -240,6 +254,58 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
         p.playWhenReady = autoplay
         p.prepare()
         if (controls == null) view.requestFocus()
+        follow(p)
+    }
+
+    // ---- a recording that is still being made ----
+
+    /** Watches the size of the video that is playing, and opens it again when the end comes near. */
+    private fun follow(p: ExoPlayer) {
+        following?.cancel()
+        growing = null
+        if (itemTypes.getOrNull(p.currentMediaItemIndex) != "Video") return
+        val index = p.currentMediaItemIndex
+        val url = urls.getOrNull(index) ?: return
+        val tail = GrowingRecording()
+        growing = tail
+        following = uiScope.launch {
+            val config = JellyfinConfig(this@JellyfinPlayerActivity)
+            while (player === p && p.currentMediaItemIndex == index) {
+                JellyfinClient.streamBytes(config, url)?.let { tail.sizeSeen(it, SystemClock.elapsedRealtime()) }
+                extendIfNear(p, tail)
+                delay(GrowingRecording.CHECK_EVERY_MS)
+            }
+        }
+    }
+
+    /** A new source for the same file, in the same player, so the new length is read. */
+    private fun extendIfNear(p: ExoPlayer, tail: GrowingRecording) {
+        if (player !== p || p.duration == C.TIME_UNSET) return
+        val ended = p.playbackState == Player.STATE_ENDED
+        if (!tail.shouldExtend(p.currentPosition, p.duration, ended, SystemClock.elapsedRealtime())) return
+        val item = p.currentMediaItem ?: return
+        val position = p.currentPosition.coerceAtLeast(0L)
+        val playOn = p.playWhenReady || stoppedAtKnownEnd
+        tail.extended()
+        controls?.refreshBreaks()
+        p.setMediaItem(item, position)
+        p.playWhenReady = playOn
+        p.prepare()
+    }
+
+    /** The end of what the player knew. For a recording that is still going, that isn't the end. */
+    private fun ended(p: ExoPlayer) {
+        val tail = growing ?: return markFinished(p.currentMediaItemIndex)
+        val index = p.currentMediaItemIndex
+        val url = urls.getOrNull(index) ?: return
+        uiScope.launch {
+            JellyfinClient.streamBytes(JellyfinConfig(this@JellyfinPlayerActivity), url)
+                ?.let { tail.sizeSeen(it, SystemClock.elapsedRealtime()) }
+            if (player !== p || p.playbackState != Player.STATE_ENDED) return@launch
+            if (!tail.isGrowing(SystemClock.elapsedRealtime())) return@launch markFinished(index)
+            Toast.makeText(this@JellyfinPlayerActivity, "Caught up with the recording. It plays on in a few minutes.", Toast.LENGTH_LONG).show()
+            extendIfNear(p, tail)
+        }
     }
 
     override fun onStop() {
@@ -256,6 +322,7 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
             if (reportSync(idx, pos, "stopped")) spots.leftAt(idx, pos)
             resumeAt = Resume(idx, gate.pickUpAt(pos, canSeek(idx)))
         }
+        following?.cancel()
         controls?.detach()
         view.keepScreenOn = false
         view.player = null
@@ -305,6 +372,16 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
         }
     }
 
+    override fun loadBreaks(itemId: String, done: (List<Marker>) -> Unit) {
+        val config = JellyfinConfig(this)
+        uiScope.launch {
+            // A failed request keeps what was known.
+            JellyfinClient.breaks(config, itemId).onSuccess {
+                if (it != null) done(it) else if (askedForBreaks.add(itemId)) JellyfinClient.refreshItem(config, itemId)
+            }
+        }
+    }
+
     /** Whether the player can jump inside this queue entry. False until the file has been read. */
     private fun canSeek(index: Int): Boolean {
         val timeline = player?.currentTimeline ?: return false
@@ -328,14 +405,17 @@ class JellyfinPlayerActivity : Activity(), PlayerControls.Owner {
         val type = itemTypes.getOrNull(index).orEmpty()
         if (id.isEmpty() || !JellyfinSyncRules.isSyncableType(type)) return false
         val pos = positionMs.coerceAtLeast(0L)
-        val runtime = spots.runtimesMs.getOrNull(index) ?: 0L
+        // The player's own length is newer than the server's, which may date from the middle of a recording.
+        val measured = player?.takeIf { it.currentMediaItemIndex == index }?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
+        val runtime = if (type == "Video" && measured != null) measured else spots.runtimesMs.getOrNull(index) ?: 0L
+        val stillRecording = growing?.isGrowing(SystemClock.elapsedRealtime()) == true
         if (!gate.shouldSave(index, pos, runtime, canSeek(index))) return false
         val title = titles.getOrNull(index).orEmpty()
         if (syncOn()) {
             val cfg = JellyfinConfig(this)
             syncScope.launch {
                 JellyfinClient.savePosition(cfg, id, pos)
-                if (JellyfinSyncRules.isWatched(pos, runtime)) {
+                if (!stillRecording && JellyfinSyncRules.isWatched(pos, runtime)) {
                     JellyfinClient.setPlayed(cfg, id, true)
                 }
             }

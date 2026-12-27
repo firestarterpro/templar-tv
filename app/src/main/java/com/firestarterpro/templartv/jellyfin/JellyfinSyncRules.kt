@@ -21,9 +21,14 @@ object JellyfinSyncRules {
     fun savesOnStop(newControls: Boolean, playWhenReady: Boolean, buffering: Boolean): Boolean =
         !(newControls && playWhenReady && buffering)
 
-    /** Where to offer resuming from; 0 means start from the beginning. */
-    fun resumeFrom(item: JellyfinItem): Long =
-        if (item.played || item.positionMs <= 0L || isWatched(item.positionMs, item.runtimeMs)) 0L else item.positionMs
+    /**
+     * Where to offer resuming from; 0 means start from the beginning. A "Video" may be a recording that was
+     * still running when the server measured it, so its length there isn't trusted: only "watched" ends it.
+     */
+    fun resumeFrom(item: JellyfinItem): Long {
+        val runtimeMs = if (item.type == "Video") 0L else item.runtimeMs
+        return if (item.played || item.positionMs <= 0L || isWatched(item.positionMs, runtimeMs)) 0L else item.positionMs
+    }
 
     /** Says whose watch progress this TV saves. Empty until the server has told us the name. */
     fun savedAs(userName: String): String =
