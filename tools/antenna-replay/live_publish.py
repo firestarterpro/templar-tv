@@ -6,10 +6,14 @@ Hard-links Replay.ts (and Replay-2.ts, ... after channel changes) into ANTENNA_A
 It is the same file under a second name, so it keeps growing there, nothing is copied, and the name and
 watch position stay when the recording ends. Do not also run server_save.py for a linked recording.
 
+A small .nfo file beside each link gives Jellyfin a readable title, such as "Suns at Mavericks, Dec 26,
+KFAA 29.1". File names stay as they are, because watch positions hang on them.
+
 It only reads the recording (and lets others read the file). It never copies: if a link is not possible,
 because the two folders are on different filesystems, it stops and says so.
 """
-import argparse, json, os, re, stat, sys, time
+import argparse, datetime as dt, json, os, re, stat, sys, time
+from xml.sax.saxutils import escape
 from pathlib import Path
 from sports import game_key
 
@@ -29,6 +33,31 @@ def destination(folder, part, archive):
     if part > 1:
         name += f'-part-{part}'
     return archive / group / (name + '.ts')
+
+
+STATIONS = {'29.1': 'KFAA', '5.1': 'NBC', '8.1': 'ABC', '8.8': 'ABC'}
+
+
+def readable(folder, part=1):
+    """The title Jellyfin shows."""
+    day = dt.date.fromisoformat(folder.name[:10])
+    try:
+        channel = json.loads((folder / 'status.json').read_text(encoding='utf-8-sig')).get('planned_channel')
+    except (OSError, ValueError):
+        channel = None
+    title = re.sub('^Game ', '', folder.name[20:], flags=re.I)
+    where = f"{STATIONS.get(channel, 'Channel')} {channel}" if channel and part == 1 else None
+    return ', '.join(filter(None, [title, f'{day:%b} {day.day}', where, f'part {part}' if part > 1 else None]))
+
+
+def write_title(dest, title):
+    """Never replaces one that is there, and never gets in the way of the recording."""
+    try:
+        with open(dest.with_suffix('.nfo'), 'x', encoding='utf8') as f:
+            f.write(f'<?xml version="1.0" encoding="utf-8"?>\n<movie>\n  <title>{escape(title)}</title>\n</movie>\n')
+        dest.with_suffix('.nfo').chmod(0o644)
+    except OSError:
+        pass
 
 
 def link(source, dest):
@@ -56,6 +85,13 @@ def publish(folder, archive, minimum=MIN_BYTES, first_part=False):
         if not match or first_part and match[1] or source.stat().st_size < minimum:
             continue
         dest = destination(folder, int(match[1] or 1), archive)
+        if not dest.exists():
+            try:
+                title = readable(folder, int(match[1] or 1))
+            except ValueError:
+                title = dest.stem
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            write_title(dest, title)
         if link(source, dest):
             new.append(dest)
     return new
