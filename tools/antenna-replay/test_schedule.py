@@ -58,14 +58,14 @@ class ScheduleTest(unittest.TestCase):
     def test_warns_about_channels_that_are_not_ready(self):
         tiles = self.fake.parent / 'tiles'
         tiles.mkdir()
-        for channel in ('29.1', '8.1'):
+        for channel in ('29.1', '8.8'):
             (tiles / f'{channel}.gray').write_bytes(b'x')
         games = schedule.parse(dict(events=[event('1', self.started, ['KFAA-TV']), event('2', self.started, ['NBC']),
                                             event('3', self.started, ['ABC'])]))
         with mock.patch.object(schedule, 'TILES', tiles):
             text = ' '.join(schedule.warnings(games))
         self.assertIn('5.1 has no Guide picture', text)
-        self.assertIn('8.1 has not been tried', text)
+        self.assertIn('8.8 has not been tried', text)
         self.assertNotIn('29.1', text)
 
     def test_records_once_then_files(self):

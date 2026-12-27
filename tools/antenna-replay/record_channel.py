@@ -137,8 +137,13 @@ def tile():
     return b''.join(raw[y * 1920 + x0:y * 1920 + x1] for y in range(y0, y1))
 
 
-def same(a, b):
-    return len(a) == len(b) > 0 and sum(abs(x - y) for x, y in zip(a, b)) / len(a) < 6
+def same(a, b, strip=12):
+    """Whether two tiles show the same channel. Compared in strips, because two channels of one
+    network share the logo and differ only in the small number below it (8.1 and 8.8)."""
+    size = (BOX[1] - BOX[0]) * strip
+    return len(a) == len(b) > 0 and all(
+        sum(abs(x - y) for x, y in zip(a[i:i + size], b[i:i + size])) / len(a[i:i + size]) < 1.5
+        for i in range(0, len(a), size))
 
 
 def highlight(picture, rows=80):

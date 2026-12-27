@@ -98,7 +98,7 @@ One command that tunes the TV through its Guide and records. It runs in the fore
 
 The channel is recognised by its picture in the Guide. Highlight a channel there and run `python record_channel.py --learn 5.1` once. Pictures go to `ANTENNA_TILES`, by default `tiles/` beside the script, and are not in this repository.
 
-Tested: this command against an imitation Guide, every exit code except 1 (`rehearsal/test_channel.py`). An earlier version of the same steps tuned the real TV to 29.1. **Not tested on the real TV: this command itself, and channels 5.1 and 8.1.**
+Tested: this command against an imitation Guide, every exit code except 1 (`rehearsal/test_channel.py`). On the real TV it found 8.1 and 5.1 in the Guide. ABC is on both 8.1 and 8.8 with the same logo, so tiles are compared strip by strip. In the test home 8.1 had almost no signal and 8.8 was good, which is why `schedule.py` uses 8.8.
 
 ## Starting a recording by hand (works now)
 

@@ -29,7 +29,7 @@ from game_length import GAME_MINUTES, PREGAME_MINUTES
 ROOT = Path(__file__).resolve().parent
 FEED = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/dal/schedule'
 # Dallas over-the-air channels. A national broadcaster wins over the local one.
-CHANNELS = (('NBC', '5.1'), ('ABC', '8.1'), ('KFAA-TV', '29.1'))
+CHANNELS = (('NBC', '5.1'), ('ABC', '8.8'), ('KFAA-TV', '29.1'))
 # A KFAA game also listed on one of these is often exclusive to it, so KFAA is not confirmed.
 EXCLUSIVE = {'ESPN', 'Prime Video', 'NBCSN', 'Peacock'}
 STATE = Path(os.getenv('ANTENNA_STATE') or ROOT / 'schedule-state')
