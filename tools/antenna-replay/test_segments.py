@@ -67,6 +67,15 @@ class Labels(unittest.TestCase):
         self.assertIn('Commercials', s.subtitles(marks))
         self.assertEqual(marks and max(m['end'] for m in marks), 20000)
 
+    def test_replays_are_labeled_during_play_only(self):
+        plays = game()
+        breaks, began = breaks_for(plays, 20), plays[0].at - T0 + 20
+        replays = [dict(start=began + 400, end=began + 410, confidence=0.9), dict(start=100, end=110, confidence=0.9)]
+        marks, trusted = s.place(s.labels(plays), plays, T0, breaks, replays=replays)
+        self.assertTrue(trusted)
+        self.assertEqual([m['start'] for m in marks if m['kind'] == 'replay'], [began + 400])
+        self.assertIn('Replay', s.subtitles(marks))
+
     def test_finds_the_broadcast_delay(self):
         for seed, delay in ((1, 37), (3, -5), (4, 140)):
             plays = game(seed)

@@ -195,8 +195,10 @@ When the TV's channel changes, the recorder keeps recording whatever the TV show
 Write only inside these folders, which you create in the recording's folder:
 
 - `marks/commercials-1.json`: commercial marks for part 1, `-2` for part 2 and so on. Never cut the recording itself.
+- `marks/replays-1.json`: replays shown during the game (`replays.py`). `found_by` says how: `wipe`, `logo`, or `null` when nothing recognisable was learned. `segments.py` turns them into labels of kind `replay`.
+- `claims/claims-1.json` and `claims/captions-1.txt`: stat claims and the caption text (`stat_claims.py`). Private: broadcast text.
 - `clips/`: clips and their list, `clips/clips.json`.
-- A log that spans recordings, such as unique commercials, belongs in `<library>/commercials/`.
+- A log that spans recordings, such as unique commercials, belongs in `<library>/commercials/`. The stat claims of all games are in `<library>/claims/` (`claims.db`, and `claims.csv` made from it).
 
 So a folder in the library without `status.json` is not a recording.
 

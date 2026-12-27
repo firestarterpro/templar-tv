@@ -1,7 +1,8 @@
 """Label the parts of a recorded NBA game: pregame, quarters, overtimes, breaks, halftime, timeouts,
-free throws, reviews, commercials and postgame, with the score at each stoppage.
+free throws, reviews, commercials, replays and postgame, with the score at each stoppage.
 
-    python segments.py "<video>"             one pass (run commercials.py on the video first)
+    python segments.py "<video>"             one pass (run commercials.py on the video first,
+                                             and replays.py for the replays)
     python segments.py "<video>" --follow    while it is still recording, beside commercials.py --follow
 
 Needs only Python. The video is never read or changed. Times of each stoppage come from ESPN's
@@ -23,7 +24,7 @@ import commercials
 
 API = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/'
 RESTART = 12   # estimate, without a game clock: the next play is logged about this long after the ball is live
-VERSION = 'segments 4'
+VERSION = 'segments 5'
 GUESS_DELAY = 10          # estimate: seconds from a play to the same moment in the video
 DELAYS = range(-30, 181)  # searched when lining up
 LAG = 8                   # estimate: seconds from a timeout call until the score graphic goes
@@ -256,7 +257,7 @@ def align(plays, began, breaks):
     return delay_of, True
 
 
-def place(items, plays, began, breaks, length=None, gaps=0):
+def place(items, plays, began, breaks, length=None, gaps=0, replays=()):
     """Labels in seconds of the video, each with a confidence."""
     delay_of, trusted = align(plays, began, breaks)
     out = []
@@ -279,6 +280,11 @@ def place(items, plays, began, breaks, length=None, gaps=0):
         if b.get('confidence', 0) >= 0.5 and end - b['start'] >= 1:
             out.append(dict(kind='commercials', label='Commercials', start=round(b['start'], 1),
                             end=round(end, 1), confidence=b['confidence']))
+    periods = [x for x in out if x['kind'] in ('quarter', 'overtime')]
+    for x in replays:      # halftime and studio shows have highlights too: those are no replays of this game's play
+        middle = (x['start'] + x['end']) / 2
+        if not trusted or any(q['start'] - 5 <= middle <= q['end'] + 60 for q in periods):
+            out.append(dict(kind='replay', label='Replay', start=x['start'], end=x['end'], confidence=x.get('confidence', 0)))
     return sorted(out, key=lambda x: (x['start'], x['end'])), trusted
 
 
@@ -327,7 +333,7 @@ def clock(seconds):
 
 
 def subtitles(marks):
-    """One caption at a time: commercials first, else the shortest label in force (not the whole quarter)."""
+    """One caption at a time: commercials first, then replays, else the shortest label in force (not the whole quarter)."""
     sure = [m for m in marks if m['confidence'] >= 0.5]
     cuts = sorted({t for m in sure for t in (m['start'], m['end'])})
     spans = []
@@ -335,7 +341,7 @@ def subtitles(marks):
         on = [m for m in sure if m['start'] <= a and m['end'] >= b]
         if not on:
             continue
-        label = min(on, key=lambda m: (m['kind'] != 'commercials', m['end'] - m['start']))['label']
+        label = min(on, key=lambda m: (m['kind'] != 'commercials', m['kind'] != 'replay', m['end'] - m['start']))['label']
         if spans and spans[-1][2] == label and spans[-1][1] == a:
             spans[-1][1] = b
         else:
@@ -361,7 +367,8 @@ def published(video, folder):
 
 def run(video, plays, info, sidecar=None, final=False):
     breaks = real_breaks(read_json(video.parent / 'marks' / f"commercials-{info['part']}.json"))
-    marks, trusted = place(labels(plays, final), plays, info['began'], breaks, info['length'], info['gaps'])
+    replays = read_json(video.parent / 'marks' / f"replays-{info['part']}.json").get('marks', [])
+    marks, trusted = place(labels(plays, final), plays, info['began'], breaks, info['length'], info['gaps'], replays)
     out = video.parent / 'marks' / f"segments-{info['part']}.json"
     out.parent.mkdir(exist_ok=True)
     body = dict(version=1, source=video.name, tool=VERSION, complete=info['complete'], lined_up=trusted, marks=marks)

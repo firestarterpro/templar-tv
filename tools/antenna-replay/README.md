@@ -77,6 +77,19 @@ The server must support Python 3, file locking and hard links. No new daemon is 
 
 Labels pregame, the quarters and overtimes, breaks and halftime, timeouts, free throws, reviews, commercials and postgame, with scores, into `marks/segments-1.json` and `Replay.segments.srt`. It reads the commercial marks and ESPN's play-by-play, so the files show the result. When a labeled timeout shows that a skip would land on a stats card, it moves the end of that commercial mark to just before play goes on. See the top of `segments.py`.
 
+### Replays (replays.py)
+
+    python replays.py "Recordings/<folder>/Replay.ts"
+
+Run it after `commercials.py` and before `segments.py`, once the recording has ended. It finds the replays shown during play, from the animation around them or, where there is none, from the small logo on them, and writes `marks/replays-1.json`. `segments.py` then labels them "Replay". Nothing about a channel is built in. On the server a full game takes about 4 minutes, using several processor cores at the lowest priority.
+
+### Stat claims (stat_claims.py)
+
+    python stat_claims.py "Recordings/<folder>/Replay.ts"
+    python stat_claims.py --import list.csv
+
+Reads the closed captions out of the recording (`captions.py`, no other tool needed) and collects what the crew says about stats, such as streaks, averages and rankings, with the time, the player or team, and their words. All games go into one list, `Recordings/claims/claims.csv`, and each recording keeps its own in `claims/`. Nothing is checked for truth. The rules prefer keeping too much, so some rows are plain play. `--import` adds a list made by hand. The files hold broadcast text: keep them private and out of this repository.
+
 ### One file per game
 
 Read the guide in away-at-home order. Use a title like "Game Away at Home" with the actual team names. The recording start time becomes the filename prefix. Only publish the final game in Games. Never include scores, results or technical suffixes. Use Shows for rehearsals.
