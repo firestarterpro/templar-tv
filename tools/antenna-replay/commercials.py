@@ -18,9 +18,9 @@ A break is a stretch where the channel or score graphic that normally sits on sc
 gone. On real recordings black-and-silent moments were too rare to rely on. The end of a mark
 is pulled in a few seconds, because skipping program is worse than showing a bit of an ad.
 Single commercials inside a break are told apart by silent picture cuts spaced 15, 30 s
-and so on.
+and so on. A stretch without at least two of them is listed but not offered for skipping.
 """
-import argparse, collections, datetime as dt, json, os, re, sqlite3, subprocess as sp, sys, tempfile, time
+import argparse, bisect, collections, datetime as dt, json, os, re, sqlite3, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 
 FLAGS = getattr(sp, 'CREATE_NO_WINDOW', 0)
@@ -35,6 +35,8 @@ MIN_PIXELS = 25
 GONE = 0.4                  # share of the graphic showing, below which it is gone
 SHORTEST_BREAK, JOIN = 30, 10
 TRIM_END = 3
+SILENCE = 'silencedetect=noise=-30dB:d=0.04'
+MOST_EARLY, MOST_LATE = 30, 75   # how far a mark's edges may be pulled in to its first and last spot
 MATCH_BITS = 10             # average differing bits (of 64) for two frames to be the same picture
 
 
@@ -54,7 +56,7 @@ def scan(video):
         cmd = ['ffmpeg', '-nostdin', '-nostats', '-hide_banner', '-v', 'info', '-i', str(video),
                '-filter_complex', graph, '-map', '[h]', '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1',
                '-map', '[g]', '-f', 'rawvideo', '-pix_fmt', 'gray', str(planes),
-               '-map', '0:a:0', '-af', 'silencedetect=noise=-30dB:d=0.04', '-f', 'null', os.devnull]
+               '-map', '0:a:0', '-af', SILENCE, '-f', 'null', os.devnull]
         hashes, edges = [], []
         with sp.Popen(cmd, stdout=sp.PIPE, stderr=log, creationflags=FLAGS) as proc:
             while len(frame := proc.stdout.read(W * H)) == W * H:
@@ -67,10 +69,7 @@ def scan(video):
             while len(both := f.read(BITS * 2)) == BITS * 2:
                 edges.append(edge_bits(both))
     black = [(float(a), float(b)) for a, b in re.findall(r'black_start:([\d.]+) black_end:([\d.]+)', text)]
-    starts = [float(x) for x in re.findall(r'silence_start: (-?[\d.]+)', text)]
-    ends = [float(x) for x in re.findall(r'silence_end: (-?[\d.]+)', text)]
-    ends += [len(hashes) / FPS] * (len(starts) - len(ends))
-    return black, list(zip(starts, ends)), hashes, edges
+    return black, silences(text, len(hashes) / FPS), hashes, edges
 
 
 def graphic_graph(source):
@@ -80,16 +79,35 @@ def graphic_graph(source):
             f"[y]convolution=0m='{down}':0bias=128[gy];[gx][gy]vstack[g]")
 
 
-def quick_edges(video, at):
-    """Edges from second `at` to the end, decoding key pictures only: light enough while recording."""
-    cmd = ['ffmpeg', '-nostdin', '-v', 'quiet', '-skip_frame', 'nokey', '-ss', str(at), '-i', str(video),
-           '-filter_complex', graphic_graph(f'[0:v:0]scale={GW}:{GH},'), '-map', '[g]',
-           '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1']
-    edges = []
-    with sp.Popen(cmd, stdout=sp.PIPE, creationflags=FLAGS) as proc:
-        while len(both := proc.stdout.read(BITS * 2)) == BITS * 2:
-            edges.append(edge_bits(both))
-    return edges
+def quick_scan(video, at):
+    """(hashes, edges, silence) from second `at` to the end. Decodes key pictures and sound only,
+    which is light enough to do while recording."""
+    graph = (f'[0:v:0]scale={GW}:{GH},split[a][b];[a]fps={FPS},scale={W}:{H},format=gray[h];'
+             + graphic_graph('[b]'))
+    hashes, edges = [], []
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as log:
+        planes = Path(tmp) / 'edges'
+        cmd = ['ffmpeg', '-nostdin', '-nostats', '-hide_banner', '-v', 'info', '-skip_frame', 'nokey',
+               '-ss', str(at), '-i', str(video), '-filter_complex', graph,
+               '-map', '[h]', '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1',
+               '-map', '[g]', '-f', 'rawvideo', '-pix_fmt', 'gray', str(planes),
+               '-map', '0:a:0', '-af', SILENCE, '-f', 'null', os.devnull]
+        with sp.Popen(cmd, stdout=sp.PIPE, stderr=log, creationflags=FLAGS) as proc:
+            while len(frame := proc.stdout.read(W * H)) == W * H:
+                hashes.append(dhash(frame))
+        log.seek(0)
+        text = log.read().decode(errors='replace')
+        if planes.exists():
+            with planes.open('rb') as f:
+                while len(both := f.read(BITS * 2)) == BITS * 2:
+                    edges.append(edge_bits(both))
+    return hashes, edges, [(at + a, at + b) for a, b in silences(text, len(edges))]
+
+
+def silences(log, length):
+    starts = [float(x) for x in re.findall(r'silence_start: (-?[\d.]+)', log)]
+    ends = [float(x) for x in re.findall(r'silence_end: (-?[\d.]+)', log)]
+    return list(zip(starts, ends + [length] * (len(starts) - len(ends))))
 
 
 def edge_bits(both, margin=4):
@@ -260,12 +278,17 @@ def find_breaks(shown, marks):
         return breaks
     for a, b in gone_spans(shown):
         near = [m for m in marks if a - 4 <= m <= b + 1]
-        start = next((m for m in near if abs(m - a) <= 4), a + 1)
-        end = next((m for m in reversed(near) if b - 2 * TRIM_END <= m <= b - 1), b - TRIM_END)
         spots = [s for chain in spot_chains(near) for s in chain]
-        covered = sum(y - x for x, y in spots)
-        breaks.append(dict(start=round(start, 2), end=round(end, 2),
-                           confidence=0.9 if covered >= 0.5 * (end - start) else 0.7,
+        if len(spots) >= 2:
+            # A real break holds commercials of standard length. Its edges are where they start
+            # and stop: the graphic goes early (bench, highlights) and comes back late.
+            start = min(max(spots[0][0], a), a + MOST_EARLY)
+            end = max(min(spots[-1][1], b - TRIM_END), b - MOST_LATE)
+            confidence = 0.9
+        else:
+            # replays, huddles and studio talk lose the graphic too: listed, but not offered
+            start, end, confidence = a + 1, b - TRIM_END, 0.4
+        breaks.append(dict(start=round(start, 2), end=round(end, 2), confidence=confidence,
                            spots=[(round(x, 2), round(y, 2)) for x, y in spots]))
     return breaks
 
@@ -446,7 +469,7 @@ def write_marks(video, info, breaks, complete, sidecar=None):
 def follow(video, sidecar=None, every=60, patience=600):
     """Mark breaks while the recording grows. Stops when it ends, or stops growing for `patience` seconds."""
     video = Path(video).resolve()
-    edges, size, grown = [], -1, time.monotonic()
+    hashes, edges, silence, size, grown = [], [], [], -1, time.monotonic()
     while True:
         info = about(video)
         now = video.stat().st_size if video.exists() else 0
@@ -454,10 +477,20 @@ def follow(video, sidecar=None, every=60, patience=600):
             size, grown = now, time.monotonic()
         done = now > 0 and info['complete'] or time.monotonic() - grown > patience
         if now:
-            new = quick_edges(video, len(edges))
+            at = len(edges)
+            new_hashes, new_edges, new_silence = quick_scan(video, at)
             # the newest seconds are still being written: read them again next time
-            edges += new if done else new[:-2]
-            write_marks(video, info, find_breaks(graphic_shown(edges), []), False, sidecar)
+            keep = len(new_edges) if done else max(0, len(new_edges) - 2)
+            edges += new_edges[:keep]
+            hashes += new_hashes[:keep * FPS]
+            hashes += [None] * (len(edges) * FPS - len(hashes))
+            silence += [(a, b) for a, b in new_silence if a < at + keep]
+            # key pictures place a cut only roughly, so the time comes from the silence
+            turns = [t for t, _ in cuts(hashes)]
+            marked = [(a + b) / 2 for a, b in silence
+                      if (i := bisect.bisect_left(turns, a - 0.7)) < len(turns) and turns[i] <= b + 0.7]
+            marked = [m for i, m in enumerate(marked) if not i or m - marked[i - 1] > 1]
+            write_marks(video, info, find_breaks(graphic_shown(edges), marked), False, sidecar)
         if done:
             return
         time.sleep(every)
