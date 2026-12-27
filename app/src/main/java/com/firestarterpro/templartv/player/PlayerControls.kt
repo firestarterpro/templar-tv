@@ -3,6 +3,7 @@ package com.firestarterpro.templartv.player
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -62,6 +63,8 @@ class PlayerControls(
     private val keys = RemoteKeys()
     private val dialpad = Dialpad()
     private var dialAskedAt = 0L
+    private val furthest = FurthestSpot()
+    private val audio = activity.getSystemService(AudioManager::class.java)
     private val ab = AbRepeat()
     private val slow = SlowMotion()
     private val sleep = SleepTimer()
@@ -193,6 +196,7 @@ class PlayerControls(
         endReplay(quietly = true)
         ab.clear()
         frames.reset()
+        furthest.reset()
         frameSteps = false
         info = PlayerInfo()
         intro = null
@@ -253,8 +257,9 @@ class PlayerControls(
         if (!isDialpad(event.device)) return false
         if (event.actionMasked != MotionEvent.ACTION_SCROLL) return true
         overlay.keepAwake()
-        dialpad.roll(event.getAxisValue(MotionEvent.AXIS_VSCROLL), event.eventTime)?.let { bigger ->
-            changeStep(ReplayStep.next(prefs.skip(kind).forwardSec, frameSteps, bigger, frames = kind != PlayKind.MUSIC))
+        dialpad.roll(event.getAxisValue(MotionEvent.AXIS_VSCROLL), event.eventTime)?.let { louder ->
+            val direction = if (louder) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+            audio?.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
         }
         val turned = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
         if (turned != 0f) {
@@ -293,16 +298,19 @@ class PlayerControls(
         if (!dialpad.waiting) return
         val now = SystemClock.uptimeMillis()
         val waited = now - dialAskedAt
-        val busy = if (frameSteps) !frames.settled else p.playbackState == Player.STATE_BUFFERING
+        val preset = dialpad.preset
+        val byFrame = preset.frame && kind != PlayKind.MUSIC
+        val busy = if (byFrame) !frames.settled else p.playbackState == Player.STATE_BUFFERING
         if (waited < DIAL_TICK_MS || (busy && waited < DIAL_WAIT_MS)) {
             handler.postDelayed(dialTurn, DIAL_TICK_MS)
             return
         }
         dialAskedAt = now
         val clicks = dialpad.takeClicks()
-        if (frameSteps) return stepFrames(p, clicks)
-        val settings = prefs.skip(kind)
-        jumpBy(p, clicks * if (clicks > 0) settings.forwardSec else settings.backSec)
+        furthest.saw(p.currentPosition)
+        if (byFrame) return stepFrames(p, clicks)
+        // Music has no pictures to step through.
+        jumpBy(p, clicks * preset.seconds.coerceAtLeast(1))
     }
 
     // ---- remote ----
@@ -326,6 +334,9 @@ class PlayerControls(
             RemoteAction.ToggleSlow -> toggleSlow()
             is RemoteAction.SetSpeed -> changeSpeed(action.speed)
             RemoteAction.MarkAb -> markAb(p)
+            RemoteAction.DialSpeed -> dialSpeed(p)
+            RemoteAction.DialSlow -> dialSlow(p)
+            RemoteAction.ReplayOrReturn -> if (kind == PlayKind.MUSIC) showQueue() else replayOrReturn(p)
             RemoteAction.HideLayer -> overlay.hideLayer()
             RemoteAction.Leave -> owner.leave()
             RemoteAction.Next -> next(p)
@@ -472,6 +483,38 @@ class PlayerControls(
         if (replay.active) endReplay() else changeSpeed(slow.toggle(speed, prefs.slowSpeed))
     }
 
+    private val slowNow get() = replay.active || speed < 1f
+
+    private fun dialSpeed(p: ExoPlayer) {
+        changeSpeed(if (slowNow) 1f else dialpad.preset.slow)
+        start(p)
+        overlay.peek()
+    }
+
+    private fun dialSlow(p: ExoPlayer) {
+        val preset = dialpad.nextPreset(slowNow)
+        changeSpeed(preset.slow)
+        start(p)
+        overlay.peek()
+        val step = if (preset.frame && kind == PlayKind.MUSIC) "1 second" else preset.label
+        overlay.say("${Speeds.label(preset.slow)}   Dial: $step")
+    }
+
+    private fun replayOrReturn(p: ExoPlayer) {
+        if (!canJump(p)) return
+        val back = furthest.returnFrom(p.currentPosition)
+        if (back == null) {
+            furthest.saw(p.currentPosition)
+            return startReplay(p)
+        }
+        changeSpeed(1f)
+        frames.moved()
+        p.seekTo(back.coerceAtMost(lastSpot(p, 0L)))
+        start(p)
+        overlay.peek()
+        overlay.say("Back to where you were")
+    }
+
     private fun startHold(p: ExoPlayer, forward: Boolean) {
         if (!canJump(p)) return keys.cancel()
         if (frameSteps) {
@@ -545,6 +588,7 @@ class PlayerControls(
             return
         }
         val position = p.currentPosition
+        if (p.isPlaying) furthest.saw(position)
         overlay.setTime(position, length, p.bufferedPosition)
         if (replay.isOver(position)) endReplay()
         ab.jumpBackTo(position)?.let { p.seekTo(it) }

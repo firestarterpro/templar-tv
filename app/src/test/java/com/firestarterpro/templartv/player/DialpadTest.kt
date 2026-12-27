@@ -39,14 +39,14 @@ class DialpadTest {
 
     @Test fun tapAndHoldDoDifferentThings() {
         assertTrue(pad.down(KEYCODE_BACK, 0))
-        assertEquals(RemoteAction.Replay, pad.up(KEYCODE_BACK, false))
+        assertEquals(RemoteAction.DialSpeed, pad.up(KEYCODE_BACK, false))
         assertTrue(pad.down(KEYCODE_BACK, 0))
-        assertEquals(RemoteAction.MarkAb, pad.held())
+        assertEquals(RemoteAction.DialSlow, pad.held())
         assertNull("the hold already counted", pad.up(KEYCODE_BACK, false))
         pad.down(KEYCODE_FORWARD, 0)
         assertEquals(RemoteAction.TogglePlay, pad.up(KEYCODE_FORWARD, false))
         pad.down(KEYCODE_FORWARD, 0)
-        assertEquals(RemoteAction.ToggleSlow, pad.held())
+        assertEquals(RemoteAction.ReplayOrReturn, pad.held())
     }
 
     @Test fun repeatsCancelsAndOtherKeysDoNothing() {
@@ -64,13 +64,21 @@ class DialpadTest {
         assertFalse(Dialpad.isDialpad(0x046D, 0xB35B))
     }
 
-    @Test fun theRollerStopsAtTheEnds() {
-        assertEquals(ReplayStep(5, false), ReplayStep.next(1, false, bigger = true, frames = true))
-        assertEquals(ReplayStep(15, false), ReplayStep.next(15, false, bigger = true, frames = true))
-        assertEquals(ReplayStep(1, true), ReplayStep.next(1, false, bigger = false, frames = true))
-        assertEquals(ReplayStep(1, true), ReplayStep.next(1, true, bigger = false, frames = true))
-        assertEquals(ReplayStep(1, false), ReplayStep.next(1, true, bigger = true, frames = true))
-        assertEquals("music has no frames", ReplayStep(1, false), ReplayStep.next(1, false, bigger = false, frames = false))
-        assertEquals("30 from an old setting", ReplayStep(15, false), ReplayStep.next(30, false, bigger = false, frames = true))
+    @Test fun holdingButtonOneStartsSlowThenWalksThePairs() {
+        assertEquals(DialPreset(0, 0.25f), pad.preset)
+        assertEquals("starts as it is", DialPreset(0, 0.25f), pad.nextPreset(slow = false))
+        assertEquals(DialPreset(2, 0.5f), pad.nextPreset(slow = true))
+        assertEquals("back from normal speed, same pair", DialPreset(2, 0.5f), pad.nextPreset(slow = false))
+        assertEquals(DialPreset(7, 0.75f), pad.nextPreset(slow = true))
+        assertEquals(DialPreset(0, 0.25f), pad.nextPreset(slow = true))
+    }
+
+    @Test fun buttonTwoReturnsOnlyAfterARewind() {
+        val spot = FurthestSpot()
+        spot.saw(60_000); spot.saw(20_000)
+        assertNull("still there: replay instead", spot.returnFrom(59_000))
+        assertEquals(60_000L, spot.returnFrom(20_000))
+        spot.reset()
+        assertNull(spot.returnFrom(0))
     }
 }
