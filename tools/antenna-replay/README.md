@@ -52,6 +52,14 @@ See the [recording and HDMI display plan](../../docs/devices/recording-plan.md) 
 [TV menu steps and approved screenshots](../../docs/devices/toshiba-menu-log.md)
 
 
+### Watch on the PC while the server records
+
+Needs Python, VLC and ssh on the PC. Nothing is installed or changed on the server.
+
+    python watch_live.py --host <ssh alias> --library <recordings folder on the server>
+
+It copies the growing recording into `Recordings/Watching` and opens it in VLC. Later, double-click `Watch live game.cmd`. Skip commercials by hand with VLC's jump keys (Alt+Right is 10 s, Ctrl+Right is 1 min). `--part 2` shows what came after a channel change. The copies stay on the PC until you move them to the Recycle Bin.
+
 ### Watch while it records
 
 On the machine that records, with the Jellyfin Sports folder on the same disk as the recordings:
