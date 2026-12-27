@@ -12,6 +12,7 @@ static class Program
     static Status ui=null!;
 
     [STAThread] static void Main(string[] args) {
+        if(args.Contains("--watch")) { if(TvOn()) { Report("connected"); Watch(); } return; } // takes over the watching when the TV is already on
         ApplicationConfiguration.Initialize();
         using var busy=new Mutex(false,"TvScreen.Busy");
         bool mine; try { mine=busy.WaitOne(0); } catch(AbandonedMutexException) { mine=true; }
@@ -21,9 +22,9 @@ static class Program
         ui.Shown+=async (_,_)=>{
             try {
                 bool on=args.Contains("--stop")||!args.Contains("--start")&&TvOn();
-                if(on)await Stop(); else { watch=true; await Start(); } // also watched after a failed start, so Sunshine is never left running
+                if(on) { Report("stopping"); await Stop(); Report("off"); } else { watch=true; Report("starting"); await Start(); Report("connected",note); } // also watched after a failed start, so Sunshine is never left running
                 await Task.Delay(1500); ui.Close();
-            } catch(Exception ex) { Write("Failed: "+ex.Message); Release(); ui.Fail(ex is Plain?ex.Message:"Something went wrong: "+ex.Message); }
+            } catch(Exception ex) { string why=ex is Plain?ex.Message:"Something went wrong: "+ex.Message; Write("Failed: "+why); Report("error",why); watch=true; Release(); ui.Fail(why); }
         };
         Application.Run(ui);
         Release();
@@ -32,13 +33,21 @@ static class Program
 
     sealed class Plain(string message):Exception(message);
     static void Write(string s) { try { if(File.Exists(Log)&&new FileInfo(Log).Length>200_000)File.Delete(Log); File.AppendAllText(Log,$"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {s}\r\n"); } catch(IOException) {} }
+    // What Monitor Dock shows next to the clock: off, starting, connected, stopping or error, with the reason.
+    static string state="";
+    static void Report(string now,string text="") {
+        state=now; string file=Path.Combine(AppContext.BaseDirectory,"status.json"), temp=file+"."+Environment.ProcessId;
+        try { File.WriteAllText(temp,System.Text.Json.JsonSerializer.Serialize(new { state=now,text,pid=Environment.ProcessId,at=DateTime.UtcNow })); File.Move(temp,file,true); } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { Write("Status: "+ex.Message); }
+    }
     static void Say(string s) { Write(s); ui.Say(s); }
 
     static async Task Start() {
         Say("Finding the TV…");
-        string tv=await FindStreamer();
+        var recording=Recording(); string tv=await FindStreamer();
+        if(await recording)throw new Plain("TV busy: the antenna recorder is using it. Try again when the recording ends.");
         if(!TvOn()) { ClearTv(); File.WriteAllText(Layout,Screens.Save()); }
         Say("Starting Sunshine…");
+        var input=ToHdmi1();
         await Service_(true);
         await Adb(tv,"shell input keyevent KEYCODE_WAKEUP");
         if(!await Until(60,SunshineAnswers))throw new Plain("Sunshine started but isn't answering. Click the button again in a minute.");
@@ -47,7 +56,39 @@ static class Program
         string o=await Adb(tv,$"shell am start -n {Moonlight}/.ShortcutTrampoline --es UUID {await PcId()} --es AppName Desktop");
         if(o.Contains("Error"))throw new Plain("The TV wouldn't open Moonlight.");
         if(!await Until(75,()=>Task.FromResult(TvOn())))throw new Plain("The TV didn't connect. Look at the TV for a message from Moonlight, then click the button again.");
-        Say("The TV screen is on");
+        note=await input;
+        Say(note==""?"The TV screen is on":"The TV screen is on. "+note);
+    }
+
+    // Puts the TV on HDMI 1, where the Streamer is, with the remote's own HDMI 1 button (243), and looks whether it worked. The TV serves one adb
+    // connection at a time, shared with the recorder and the tablet remote, so it is let go right after. Its address is in tv.txt, never in the code.
+    static string note="";
+    static async Task<string> ToHdmi1() {
+        const string byHand="Switch the TV to HDMI 1 by hand.";
+        string file=Path.Combine(AppContext.BaseDirectory,"tv.txt"); if(!File.Exists(file)) { Write("No tv.txt, so the input is not switched"); return byHand; }
+        string tv=File.ReadAllText(file).Trim(); bool mine=false;
+        try {
+            if(!(await Adb(null,"devices")).Contains(tv)) { mine=true; for(int i=0;i<3&&!(await Adb(null,"connect "+tv)).Contains("connected to");i++)await Task.Delay(1500); }
+            const string look="shell \"dumpsys power | grep mWakefulness=; dumpsys window | grep mCurrentFocus\"";
+            string now=await Adb(tv,look); if(!now.Contains("mWakefulness=")) { Write("The TV doesn't answer: "+now.Trim()); return byHand; }
+            if(!now.Contains("mWakefulness=Awake")) { await Adb(tv,"shell input keyevent 224"); await Task.Delay(6000); now=await Adb(tv,look); }
+            for(int press=0;press<2&&!now.Contains("inputpreference");press++) {
+                await Adb(tv,"shell input keyevent 243");
+                for(int i=0;i<5&&!now.Contains("inputpreference");i++) { await Task.Delay(1500); now=await Adb(tv,look); }
+                Write(now.Contains("inputpreference")?"TV switched to HDMI 1":"The TV did not switch to HDMI 1");
+            }
+            return now.Contains("inputpreference")?"":byHand;
+        } catch(Plain ex) { Write("TV input: "+ex.Message); return byHand; }
+        finally { if(mine)try { await Adb(null,"disconnect "+tv); } catch(Plain) {} }
+    }
+
+    // The antenna recorder runs on the home server and switches the TV to the antenna. No answer from the server counts as not recording.
+    static async Task<bool> Recording() {
+        try {
+            using var p=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"OpenSSH\ssh.exe"),"-o BatchMode=yes -o ConnectTimeout=4 templarserver \"pgrep -fc '[r]ecord_channel[.]py'\""){CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardInput=true})!;
+            p.StandardInput.Close(); var text=p.StandardOutput.ReadToEndAsync(); if(await Task.WhenAny(text,Task.Delay(8000))!=text) { p.Kill(); Write("The server didn't say whether it is recording"); return false; }
+            if(!int.TryParse((await text).Trim(),out int n)) { Write("The server didn't say whether it is recording"); return false; } return n>0;
+        } catch(Exception ex) when(ex is System.ComponentModel.Win32Exception or InvalidOperationException) { Write("Recorder check: "+ex.Message); return false; }
     }
 
     static async Task Stop() {
@@ -63,19 +104,29 @@ static class Program
         Say("The TV screen is off");
     }
 
+    // Runs while the TV is on, so the dock's icon follows what really happens, and stops Sunshine a minute after the TV leaves.
     static void Watch() {
-        DateTime? gone=null;
+        DateTime? gone=null; string left="";
         while(true) {
-            Thread.Sleep(3000);
-            using var s=new ServiceController(Service); if(s.Status is ServiceControllerStatus.Stopped or ServiceControllerStatus.StopPending)return;
-            if(TvOn()) { gone=null; continue; }
-            gone??=DateTime.UtcNow;
+            Thread.Sleep(2000);
+            if(TvOn()) { gone=null; if(state!="connected")Alone(()=>Report("connected",note)); continue; }
+            using(var s=new ServiceController(Service))if(s.Status is ServiceControllerStatus.Stopped or ServiceControllerStatus.StopPending) { if(state!="error")Alone(()=>Report("off",left)); return; }
+            if(gone==null) {
+                gone=DateTime.UtcNow;
+                if(state=="connected") {
+                    bool busy=Recording().GetAwaiter().GetResult(); left=$"The TV left at {DateTime.Now:h:mm tt}";
+                    if(!Alone(()=>{ Write(left+(busy?", the recorder is using it":"")); if(busy)Report("error","TV busy: the antenna recorder took it"); else Report("off",left); }))return;
+                }
+            }
             if(DateTime.UtcNow-gone<TimeSpan.FromSeconds(60))continue;
-            using var busy=new Mutex(false,"TvScreen.Busy"); bool mine; try { mine=busy.WaitOne(0); } catch(AbandonedMutexException) { mine=true; }
-            if(!mine)return; // the button was just clicked: that run decides
-            try { Write("The TV left a minute ago, stopping Sunshine"); Service_(false).GetAwaiter().GetResult(); ClearTv(); } catch(Exception ex) { Write("Stop after disconnect: "+ex.Message); } finally { busy.ReleaseMutex(); }
+            Alone(()=>{ try { Write("No TV for a minute, stopping Sunshine"); Service_(false).GetAwaiter().GetResult(); ClearTv(); if(state!="error")Report("off",left); } catch(Exception ex) { Write("Stop after disconnect: "+ex.Message); Report("error",ex.Message); } });
             return;
         }
+    }
+    // False when the button was just pressed: that run decides, and reports.
+    static bool Alone(Action act) {
+        using var busy=new Mutex(false,"TvScreen.Busy"); bool mine; try { mine=busy.WaitOne(0); } catch(AbandonedMutexException) { mine=true; }
+        if(!mine)return false; try { act(); } finally { busy.ReleaseMutex(); } return true;
     }
 
     static void ClearTv() { var s=Screens.TvOff(); if(s!="") { Write(s); Thread.Sleep(1500); } }
