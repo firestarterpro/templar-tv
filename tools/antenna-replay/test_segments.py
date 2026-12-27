@@ -14,15 +14,15 @@ def game(seed=1, periods=4, timeouts=4):
         for i in range(45):
             at += rng.randint(8, 25)
             if i in stops:
-                plays.append((at, q, 'timeout'))
+                plays.append(s.Play(at, q, 'timeout', 'A 1, B 2'))
                 at += rng.randint(100, 200)
             elif i % 15 == 7:
-                plays += [(at, q, 'freethrow'), (at + 15, q, 'freethrow')]
+                plays += [s.Play(at, q, 'freethrow', 'A 1, B 2', 'Sam Doe'), s.Play(at + 15, q, 'freethrow', 'A 2, B 2', 'Sam Doe')]
                 at += 15
             else:
-                plays.append((at, q, 'play'))
+                plays.append(s.Play(at, q, 'play', 'A 1, B 2'))
         at += 5
-        plays.append((at, q, 'end'))
+        plays.append(s.Play(at, q, 'end', 'A 1, B 2'))
         at += 900 if q == 2 else 160
     return plays
 
@@ -33,19 +33,39 @@ def breaks_for(plays, delay, rng=random.Random(2)):
 
 
 class Labels(unittest.TestCase):
-    def test_only_kind_period_and_time_survive(self):
-        raw = {'plays': [{'wallclock': '2027-01-01T02:00:00Z', 'period': {'number': 1},
-                          'type': {'text': "Coach's Challenge (Overturned)"}, 'text': 'SECRET', 'homeScore': 77}]}
-        self.assertEqual([x[1:] for x in s.strip_plays(raw)], [(1, 'review')])
-        sub = {'wallclock': '2027-01-01T02:00:05Z', 'period': {'number': 1}, 'type': {'text': 'Substitution'}}
-        self.assertEqual(len(s.strip_plays({'plays': raw['plays'] + [sub]})), 1)
+    def test_reads_scores_and_who(self):
+        def play(second, kind, text):
+            return {'wallclock': f'2027-01-01T02:00:{second:02d}Z', 'period': {'number': 1},
+                    'type': {'text': kind}, 'text': text, 'awayScore': 8, 'homeScore': 3}
+        teams = [{'homeAway': side, 'team': {'abbreviation': a}} for side, a in (('home', 'HOM'), ('away', 'AWY'))]
+        got = s.strip_plays({'header': {'competitions': [{'competitors': teams}]}, 'plays': [
+            play(1, 'Full Timeout', 'Owls Full timeout'),
+            play(2, 'Substitution', 'x enters the game for y'),
+            play(3, "Coach's Challenge (Overturned)", "(05:35) [Owls] COACH'S CHALLENGE (CALL OVERTURNED)"),
+            play(4, 'Free Throw - 1 of 2', 'Sam Doe makes free throw 1 of 2'),
+            play(5, 'Ref-Initiated Review (Supported)', '(00:00) [Owls] REF-INITIATED REVIEW')]})
+        self.assertEqual([p.detail for p in got], ['Timeout, Owls', "Coach's challenge, Owls (overturned)",
+                                                   'Sam Doe', 'Official review (call stands)'])
+        self.assertEqual(got[0].score, 'AWY 8, HOM 3')
 
-    def test_every_kind_and_overtime_is_not_named(self):
-        items = s.labels(game(periods=5) + [(T0 + 99999, 5, 'review')])
-        self.assertLessEqual({'pregame', 'quarter', 'halftime', 'timeout', 'freethrows', 'review'},
-                             {i['kind'] for i in items})
-        self.assertEqual(sorted({i['label'] for i in items if i['kind'] == 'quarter'}), sorted(s.NAMES.values()))
-        self.assertEqual(sum(i['kind'] == 'halftime' for i in items), 1)
+    def test_every_kind_including_overtime_and_postgame(self):
+        plays = game(periods=6) + [s.Play(T0 + 99999, 6, 'review', 'A 9, B 8')]
+        items = s.labels(plays, final=True)
+        self.assertEqual({i['kind'] for i in items},
+                         {'pregame', 'quarter', 'overtime', 'break', 'halftime', 'timeout', 'freethrows',
+                          'review', 'postgame'})
+        names = [i['label'] for i in items]
+        for want in ('4th quarter', 'Overtime', '2nd overtime', 'Halftime · A 1, B 2', 'Postgame · Final A 9, B 8'):
+            self.assertIn(want, names)
+        self.assertNotIn('postgame', {i['kind'] for i in s.labels(plays)})
+
+    def test_commercials_win_the_caption(self):
+        plays = game()
+        breaks = breaks_for(plays, 20)
+        marks, _ = s.place(s.labels(plays, final=True), plays, T0, breaks, length=20000)
+        self.assertEqual(sum(m['kind'] == 'commercials' for m in marks), len(breaks))
+        self.assertIn('Commercials', s.subtitles(marks))
+        self.assertEqual(marks and max(m['end'] for m in marks), 20000)
 
     def test_finds_the_broadcast_delay(self):
         for seed, delay in ((1, 37), (3, -5), (4, 140)):
@@ -90,7 +110,7 @@ class Labels(unittest.TestCase):
             self.assertTrue(info['complete'])
             self.assertTrue(s.run(video, plays, info))
             srt = (folder / 'Replay.segments.srt').read_text()
-            for word in ('Pregame', '1st quarter', 'Timeout', 'Free throws', 'Halftime'):
+            for word in ('Pregame', '1st quarter', 'Timeout', 'Free throws, Sam Doe', 'Halftime', 'Commercials'):
                 self.assertIn(word, srt)
 
 

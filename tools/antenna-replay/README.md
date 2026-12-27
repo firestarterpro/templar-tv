@@ -53,7 +53,7 @@ The server must support Python 3, file locking and hard links. No new daemon is 
     python commercials.py "Recordings/<folder>/Replay.ts" --follow
     python segments.py "Recordings/<folder>/Replay.ts" --follow
 
-Labels pregame, the quarters, halftime, timeouts, free throws and official reviews, into `marks/segments-1.json` and `Replay.segments.srt`. It only reads the commercial marks and ESPN's play-by-play, and keeps no scores or descriptions. See the top of `segments.py`.
+Labels pregame, the quarters and overtimes, breaks and halftime, timeouts, free throws, reviews, commercials and postgame, with scores, into `marks/segments-1.json` and `Replay.segments.srt`. It only reads the commercial marks and ESPN's play-by-play, so the files show the result. See the top of `segments.py`.
 
 ### One file per game
 

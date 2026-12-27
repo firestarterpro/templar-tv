@@ -1,4 +1,5 @@
-"""Label the parts of a recorded NBA game: pregame, quarters, halftime, timeouts, free throws, reviews.
+"""Label the parts of a recorded NBA game: pregame, quarters, overtimes, breaks, halftime, timeouts,
+free throws, reviews, commercials and postgame, with the score at each stoppage.
 
     python segments.py "<video>"             one pass (run commercials.py on the video first)
     python segments.py "<video>" --follow    while it is still recording, beside commercials.py --follow
@@ -9,29 +10,37 @@ matching timeouts to the commercial breaks commercials.py found, because the bro
 behind real life by an unknown amount. Until enough of them match, every label is a guess
 (low confidence) and is left out of the subtitle file.
 
-Spoilers: the answer from ESPN contains scores and descriptions. Only the kind of play, the
-period and the time are kept; the rest is dropped on arrival and never written or printed.
-Overtime is folded into the 4th quarter so the labels don't hint at a close game.
+Scores are shown on purpose (the owner watches games already knowing results), so these files
+spoil the game for anyone else.
 
 Writes marks/segments-N.json (all labels) and <name>.segments.srt (the sure ones).
 """
-import argparse, datetime as dt, json, os, re, statistics, time, urllib.request
+import argparse, collections, datetime as dt, json, os, re, statistics, time, urllib.request
 from pathlib import Path
 
 API = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/'
-VERSION = 'segments 1'
+VERSION = 'segments 2'
 GUESS_DELAY = 10          # estimate: seconds from a play to the same moment in the video
 DELAYS = range(-30, 181)  # searched when lining up
 LAG = 8                   # estimate: seconds from a timeout call until the score graphic goes
 EARLY, LATE = 6, 25       # how far a break may start from the expected moment and still match
 NEEDED, SHARE, LEAD_OVER = 3, 0.5, 2
-NAMES = {1: '1st quarter', 2: '2nd quarter', 3: '3rd quarter', 4: '4th quarter'}
+Play = collections.namedtuple('Play', 'at period kind score detail', defaults=('', ''))
+
+
+def ordinal(n):
+    return f"{n}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(n, 'th')}"
+
+
+def period_name(n):
+    if n <= 4:
+        return f'{ordinal(n)} quarter'
+    return 'Overtime' if n == 5 else f'{ordinal(n - 4)} overtime'
 
 
 # ---- the play-by-play ----
 
 def kind_of(text):
-    """The only thing kept from a play's description."""
     t = (text or '').lower()
     if t == 'substitution':
         return None             # logged during stoppages, so it must not end one
@@ -50,17 +59,50 @@ def epoch(text):
     return dt.datetime.fromisoformat(text.replace('Z', '+00:00')).timestamp()
 
 
+def detail_of(kind, type_text, text):
+    """Who or what a stoppage is about, in a few words. '' when the wording is not recognised."""
+    if kind == 'freethrow':
+        m = re.match(r'(.+?) (?:makes|misses) ', text)
+        return m[1] if m else ''
+    if kind == 'timeout':
+        if 'official' in type_text.lower():
+            return 'Official timeout'
+        m = re.match(r'(.+?) (?:full|short|20[ -]second)[ -]?(?:sec\.? )?timeout', text, re.I)
+        return f'Timeout, {m[1]}' if m else ''
+    if kind == 'review':
+        team = re.search(r'\[(.+?)\]', text) or re.match(r"(.+?) Coach's Challenge", text)
+        name = 'Official review' if 'ref' in type_text.lower() or 'challenge' not in type_text.lower() \
+            else "Coach's challenge" + (f', {team[1]}' if team else '')
+        ruled = type_text.lower()
+        return name + (' (overturned)' if 'overturned' in ruled else ' (call stands)' if 'supported' in ruled else '')
+    return ''
+
+
 def strip_plays(summary):
-    """[(time, period, kind)] in time order. Everything else in the answer is discarded here."""
+    """[Play] in time order, keeping only what the labels need."""
+    teams = {}
+    for c in ((summary.get('header', {}).get('competitions') or [{}])[0]).get('competitors', []):
+        teams[c.get('homeAway')] = c.get('team', {}).get('abbreviation')
     out = []
     for p in summary.get('plays', []):
         try:
-            kind = kind_of(p['type']['text'])
-            if kind:
-                out.append((epoch(p['wallclock']), int(p['period']['number']), kind))
+            type_text, text = p['type']['text'], p.get('text') or ''
+            kind = kind_of(type_text)
+            if not kind:
+                continue
+            score = ''
+            if teams.get('away') and teams.get('home') and 'awayScore' in p and 'homeScore' in p:
+                score = f"{teams['away']} {p['awayScore']}, {teams['home']} {p['homeScore']}"
+            out.append(Play(epoch(p['wallclock']), int(p['period']['number']), kind, score,
+                            detail_of(kind, type_text, text)))
         except (KeyError, TypeError, ValueError):
             continue
-    return sorted(out, key=lambda x: x[0])
+    return sorted(out, key=lambda x: x.at)
+
+
+def is_final(summary):
+    games = summary.get('header', {}).get('competitions') or [{}]
+    return bool(games[0].get('status', {}).get('type', {}).get('completed'))
 
 
 def get(url):
@@ -85,42 +127,52 @@ def find_event(title, start, fetch=get):
 
 # ---- labels, in clock time ----
 
-def labels(plays):
-    """[{kind, label, start, end, sure}] in real time. `start` None means the start of the video."""
+def labels(plays, final=False):
+    """[{kind, label, start, end, sure}] in real time.
+
+    `start` None means the start of the video, `end` None its end. `final` says the game is over.
+    """
     if not plays:
         return []
-    out = [dict(kind='pregame', label='Pregame', start=None, end=plays[0][0], sure=0.9)]
+    out = [dict(kind='pregame', label='Pregame', start=None, end=plays[0].at, sure=0.9)]
 
-    def add(kind, label, start, end, sure):
-        if end > start:
-            out.append(dict(kind=kind, label=label, start=start, end=end, sure=sure))
+    def add(kind, label, start, end, sure, score=''):
+        if end is None or end > start:
+            out.append(dict(kind=kind, label=f'{label} · {score}' if score else label,
+                            start=start, end=end, sure=sure))
 
     periods = {}
-    for at, period, kind in plays:
-        q = min(period, 4)                     # overtime is not named
-        first, last = periods.get(q, (at, at))
-        periods[q] = (min(first, at), max(last, at))
-    for q, (first, last) in sorted(periods.items()):
-        add('quarter', NAMES[q], first, last, 0.9)
-    if 2 in periods and 3 in periods:
-        add('halftime', 'Halftime', periods[2][1], periods[3][0], 0.9)
+    for p in plays:
+        first, last = periods.get(p.period, (p, p))
+        periods[p.period] = (min(first, p, key=lambda x: x.at), max(last, p, key=lambda x: x.at))
+    for n, (first, last) in sorted(periods.items()):
+        add('quarter' if n <= 4 else 'overtime', period_name(n), first.at, last.at, 0.9)
+        if n + 1 in periods:
+            kind, label = ('halftime', 'Halftime') if n == 2 else ('break', f'End of {period_name(n)}')
+            add(kind, label, last.at, periods[n + 1][0].at, 0.9, last.score)
+    if final:
+        add('postgame', 'Postgame', plays[-1].at, None, 0.9, f'Final {plays[-1].score}' if plays[-1].score else '')
 
     i = 0
     while i < len(plays):
-        at, period, kind = plays[i]
-        before = plays[i - 1][0] if i else at
-        after = plays[i + 1][0] if i + 1 < len(plays) else at + 60
-        if kind == 'freethrow':
-            j = i
-            while j + 1 < len(plays) and plays[j + 1][2] == 'freethrow':
-                j += 1
-            add('freethrows', 'Free throws', max(before, at - 20), plays[j][0] + 5, 0.8)
-            i = j
-        elif kind == 'timeout':
-            add('timeout', 'Timeout', at, min(after, at + 300), 0.8)
-        elif kind == 'review':                 # logged around the ruling: the edges are rough
-            add('review', 'Official review', max(before, at - 150), min(after, at + 60), 0.6)
-        i += 1
+        play = plays[i]
+        previous = plays[i - 1] if i else play
+        after = plays[i + 1].at if i + 1 < len(plays) else play.at + 60
+        j = i
+        while play.kind in ('freethrow', 'review') and j + 1 < len(plays) and plays[j + 1].kind == play.kind:
+            j += 1
+        group = plays[i:j + 1]
+        if play.kind == 'freethrow':           # the score is the one before the first shot
+            who = ' and '.join(dict.fromkeys(p.detail for p in group if p.detail))
+            add('freethrows', f'Free throws, {who}' if who else 'Free throws',
+                max(previous.at, play.at - 20), group[-1].at + 5, 0.8, previous.score)
+        elif play.kind == 'timeout':
+            add('timeout', play.detail or 'Timeout', play.at, min(after, play.at + 300), 0.8, play.score)
+        elif play.kind == 'review':            # logged around the ruling: the edges are rough
+            after = plays[j + 1].at if j + 1 < len(plays) else group[-1].at + 60
+            add('review', group[-1].detail or 'Official review', max(previous.at, play.at - 150),
+                min(after, group[-1].at + 60), 0.6, group[-1].score)
+        i = j + 1
     return out
 
 
@@ -128,7 +180,7 @@ def labels(plays):
 
 def anchors(plays):
     """Real times after which a commercial break normally starts."""
-    return [at for at, period, kind in plays if kind == 'timeout' or (kind == 'end' and period < 4)]
+    return [p.at for p in plays if p.kind in ('timeout', 'end')]
 
 
 def matches(times, starts, delay):
@@ -171,7 +223,10 @@ def place(items, plays, began, breaks, length=None, gaps=0):
     out = []
     for item in items:
         start = 0.0 if item['start'] is None else item['start'] - began + delay_of(item['start'])
-        end = item['end'] - began + delay_of(item['end'])
+        if item['end'] is None:
+            end = length or start + 1800
+        else:
+            end = item['end'] - began + delay_of(item['end'])
         start, end = max(0.0, start), min(end, length) if length else end
         if end - start < 1:
             continue
@@ -180,6 +235,11 @@ def place(items, plays, began, breaks, length=None, gaps=0):
             sure = min(sure, 0.6)
         out.append(dict(kind=item['kind'], label=item['label'], start=round(start, 1),
                         end=round(end, 1), confidence=sure))
+    for b in breaks:       # seen in the picture itself, so they don't depend on lining up
+        end = min(b.get('end', 0), length) if length else b.get('end', 0)
+        if b.get('confidence', 0) >= 0.5 and end - b['start'] >= 1:
+            out.append(dict(kind='commercials', label='Commercials', start=round(b['start'], 1),
+                            end=round(end, 1), confidence=b['confidence']))
     return sorted(out, key=lambda x: (x['start'], x['end'])), trusted
 
 
@@ -228,7 +288,7 @@ def clock(seconds):
 
 
 def subtitles(marks):
-    """One caption at a time: the shortest label in force wins over the quarter around it."""
+    """One caption at a time: commercials first, else the shortest label in force (not the whole quarter)."""
     sure = [m for m in marks if m['confidence'] >= 0.5]
     cuts = sorted({t for m in sure for t in (m['start'], m['end'])})
     spans = []
@@ -236,7 +296,7 @@ def subtitles(marks):
         on = [m for m in sure if m['start'] <= a and m['end'] >= b]
         if not on:
             continue
-        label = min(on, key=lambda m: m['end'] - m['start'])['label']
+        label = min(on, key=lambda m: (m['kind'] != 'commercials', m['end'] - m['start']))['label']
         if spans and spans[-1][2] == label and spans[-1][1] == a:
             spans[-1][1] = b
         else:
@@ -260,9 +320,9 @@ def published(video, folder):
             if p.resolve() != video and (p.stat().st_dev, p.stat().st_ino) == (me.st_dev, me.st_ino)]
 
 
-def run(video, plays, info, sidecar=None):
+def run(video, plays, info, sidecar=None, final=False):
     breaks = read_json(video.parent / 'marks' / f"commercials-{info['part']}.json").get('marks', [])
-    marks, trusted = place(labels(plays), plays, info['began'], breaks, info['length'], info['gaps'])
+    marks, trusted = place(labels(plays, final), plays, info['began'], breaks, info['length'], info['gaps'])
     out = video.parent / 'marks' / f"segments-{info['part']}.json"
     out.parent.mkdir(exist_ok=True)
     body = dict(version=1, source=video.name, tool=VERSION, complete=info['complete'], lined_up=trusted, marks=marks)
@@ -296,9 +356,10 @@ def main(argv=None):
             event = event or find_event(info['title'], info['began'])
             if not event:
                 raise LookupError
-            trusted = run(video, strip_plays(get(f'{API}summary?event={event}')), info, a.published)
+            answer = get(f'{API}summary?event={event}')
+            trusted = run(video, strip_plays(answer), info, a.published, is_final(answer))
             failures = 0
-        except Exception:        # never print details: they could quote ESPN's answer
+        except Exception:        # try again next minute
             failures += 1
         if not a.follow or (done and (not failures or failures > 5)):
             break

@@ -8,7 +8,8 @@ Asked: label the parts of a recorded game, starting with pregame, plus replays, 
 ## Why this way
 - Play-by-play gives a clock time per play, so no screen reading, new software or video decode is needed.
 - The broadcast delay is unknown, so timeouts and quarter ends are matched to commercial breaks. No clear match means confidence 0.3 and nothing in the subtitle file.
-- Spoilers: only play kind, period and time are kept. Overtime is folded into the 4th quarter; there is no postgame label. Labels near the end can still hint at length if read ahead.
+- Owner, 2026-12-26: no need to hide results, label everything properly. So scores, overtimes, postgame, team and shooter names and review outcomes are in the labels. This replaces the first version's spoiler rules, for these labels only.
+- Commercial breaks are labeled from the marks even when the play-by-play can't be lined up.
 
 ## Checked
 - Synthetic tests, and 11 past games' play-by-play with simulated breaks (tip-off placed within about 6 s).
