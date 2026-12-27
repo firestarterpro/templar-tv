@@ -7,7 +7,7 @@ Follows the plan in [2026-12-25-tv-as-pc-screen.md](2026-12-25-tv-as-pc-screen.m
 ## State
 | Part | Version | Source | State |
 |---|---|---|---|
-| Sunshine (PC) | 2026.914.233613 | LizardByte GitHub release, hash and signature checked | Installed, service runs and starts with Windows |
+| Sunshine (PC) | 2026.914.233613 | LizardByte GitHub release, hash and signature checked | Installed; since 2026-12-27 it starts only from the [TV Screen button](2026-12-27-tv-screen-button.md) |
 | Virtual Display Driver (PC) | 26.12.3.103 | VirtualDrivers GitHub release, hash checked, signed by SignPath Foundation | Installed, screen switched off until the TV connects |
 | Moonlight (Google TV Streamer) | 12.2 | Google Play | Paired, set to 1080p |
 
