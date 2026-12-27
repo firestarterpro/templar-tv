@@ -141,8 +141,10 @@ def same(a, b):
     return len(a) == len(b) > 0 and sum(abs(x - y) for x, y in zip(a, b)) / len(a) < 6
 
 
-def highlight(picture, rows=40):
-    """Open the Guide and move to the channel. True only when its picture is recognised."""
+def highlight(picture, rows=80):
+    """Open the Guide and move to the channel. True only when its picture is recognised.
+
+    The TV opens the list at the favourites, and it wraps around at both ends."""
     if 'GuideActivity' not in focus():
         key(GUIDE, 3)
     for _ in range(15):
@@ -154,13 +156,15 @@ def highlight(picture, rows=40):
         if same(now, picture):
             return True
         time.sleep(2)
-    for step in (UP, DOWN):
+    for step in (DOWN, UP):
+        repeats = 0
         for _ in range(rows):
             key(step, 1.5)
             last, now = now, tile()
             if same(now, picture):
                 return True
-            if same(now, last):     # the end of the list
+            repeats = repeats + 1 if same(now, last) else 0
+            if repeats == 3:        # the end of the list. Neighbours can look alike, so one is not enough.
                 break
     return False
 
