@@ -52,6 +52,14 @@ See the [recording and HDMI display plan](../../docs/devices/recording-plan.md) 
 [TV menu steps and approved screenshots](../../docs/devices/toshiba-menu-log.md)
 
 
+### Watch while it records
+
+On the machine that records, with the Jellyfin Sports folder on the same disk as the recordings:
+
+    python3 live_publish.py "<recording folder>" --watch
+
+It hard-links the growing `Replay.ts` into `Games` or `Shows` under its usual name, so Jellyfin and Templar TV can play it while it grows. Skip `server_save.py` for that recording. To move a finished game to another drive later, leave a symbolic link at the old library path so Jellyfin keeps the watch position. Not yet tried on the server.
+
 ### Optional block transfer
 
 Once Replay.ts exists, use a second terminal with the same private environment to follow an active recording. Choose the destination explicitly.
