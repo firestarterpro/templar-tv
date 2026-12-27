@@ -33,6 +33,10 @@ LOST = (Stalled, ConnectionError, OSError)
 DIAGNOSE = r"""date +%T; grep -i ':15B3 ' /proc/net/tcp /proc/net/tcp6; grep wlan0 /proc/net/wireless; grep MemAvail /proc/meminfo
 for p in /proc/[0-9]*; do n=$(cat $p/cmdline 2>/dev/null | tr '\0' ' '); case "$n" in toybox*|cat*|dd*|*'while read op'*) echo "${p#/proc/} ${n:0:30} $(cat $p/wchan 2>/dev/null) $(grep State $p/status)";; esac; done"""
 
+# Is the held first file the one the TV writes to? If its size stays 0 while the drive fills, the TV made another one.
+HELD = r"""df -k {usb} | tail -1 | tr -s ' '; ls -li {dir} | tr -s ' '
+for p in /proc/[0-9]*; do case "$(cat $p/cmdline 2>/dev/null | tr '\0' ' ')" in *'while read op'*) stat -L -c 'held inode %i size %s' $p/fd/3; ls -l $p/fd/3 | grep -o '(deleted)';; esac; done 2>/dev/null; true"""
+
 
 class Team:
     """Several holders of the same numbered file. One reads, the rest are spares."""
@@ -299,6 +303,17 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
         except Exception as e:
             note(f'No diagnosis: {type(e).__name__}', 'stall.log')
 
+    def look(when):
+        try:
+            note(when + '\n' + remote(HELD.format(usb=recorder.USB, dir=recorder.DIR)), 'start.log')
+        except Exception as e:
+            note(f'{when}: {type(e).__name__}', 'start.log')
+
+    def look_later():
+        for wait in (4, 14):
+            if not done.wait(wait):
+                look(f'after Select, bytes saved {total}')
+
     def make_replay(target, done):
         try:
             remux(target, done, target.name.replace('Recording', 'Replay'))
@@ -337,6 +352,7 @@ def record(title, seconds, stop=None, report=print, join=None, start_timeout=30,
             teams[index] = team
         if key:
             remote(f'input keyevent {key}')
+            threading.Thread(target=look_later, daemon=True).start()
         started = last = shown = tried = time.monotonic()
         position, lost, status['files'] = 0, None, 1
         paused, looked, checked, part_start = None, 0.0, 0.0, started

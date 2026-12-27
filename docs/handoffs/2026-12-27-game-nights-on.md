@@ -24,6 +24,8 @@ The jump now takes the nearest copy. That fix passed with the imitation Guide on
 ## Open
 - HDMI 1 to 5.1 with a saved recording is unproven. The one test found 5.1 in 3 minutes, got no video on the first try, and the retry failed while the TV was being switched back to HDMI by hand.
 - The first try after a channel change sometimes saves nothing. The retry has worked each time. Cause unknown.
+  - From the logs of 11 first tries on channels with a signal: 7 had video within 2 seconds of Select, 4 never did. In those 4 the TV was full screen and its drive had filled by 27 to 57 MB within 19 seconds, so it was saving, but not into the file the recorder held. Waiting longer or pressing Select again would not help. Likely the TV removed the prepared file after Select and made its own. `start.log` in each recording now shows this 4 and 18 seconds after Select: a held size of 0 while the drive fills proves it.
+  - If it does, the fix to try is starting `Door` (used for channel changes) before Select, since it makes the file again whenever its name disappears.
 - The Guide map goes stale after a channel scan. The slow search still works then. Run `record_channel.py --map` again (about 10 minutes, TV on the antenna).
 - NBC has not been tried with the replay labels.
 - Later: moving older games to the USB drive, removing raw copies, the watch-position test.
