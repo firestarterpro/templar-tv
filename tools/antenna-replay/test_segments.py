@@ -114,7 +114,7 @@ class Labels(unittest.TestCase):
         trips = [i for i in items if i['kind'] == 'freethrows']
         self.assertEqual([(i['start'], i['end']) for i in trips], [(T0 + 80, T0 + 123)])
         stop = next(i for i in items if i['kind'] == 'timeout')
-        self.assertEqual((stop['start'], stop['end']), (T0 + 300, T0 + 500))
+        self.assertEqual((stop['start'], stop['end']), (T0 + 300, T0 + 500 - s.RESTART))
 
     def test_replays_are_not_commercials(self):
         marks = [dict(start=1, confidence=0.7, ads=[]), dict(start=2, confidence=0.7, ads=[4, 5]),

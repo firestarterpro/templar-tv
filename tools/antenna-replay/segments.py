@@ -19,6 +19,7 @@ import argparse, collections, datetime as dt, json, os, re, statistics, time, ur
 from pathlib import Path
 
 API = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/'
+RESTART = 12   # estimate: the play after a stoppage is logged about this long after the ball is live
 VERSION = 'segments 3'
 GUESS_DELAY = 10          # estimate: seconds from a play to the same moment in the video
 DELAYS = range(-30, 181)  # searched when lining up
@@ -188,11 +189,11 @@ def labels(plays, final=False):
         elif play.kind == 'timeout':
             # a challenge, or a play logged in the same second, does not end it
             after = next((p.at for p in plays[i + 1:] if p.at > play.at and p.kind != 'review'), play.at + 60)
-            add('timeout', play.detail or 'Timeout', play.at, min(after, play.at + 300), 0.8, play.score)
+            add('timeout', play.detail or 'Timeout', play.at, min(max(after - RESTART, min(after, play.at + 30)), play.at + 300), 0.8, play.score)
         elif play.kind == 'review':            # logged near its start, never its end: runs to the next play
             after = plays[j + 1].at if j + 1 < len(plays) else group[-1].at + 60
             add('review', group[-1].detail or 'Official review', max(previous.at, play.at - 150),
-                min(after, group[-1].at + 300), 0.6, group[-1].score)
+                min(max(after - RESTART, min(after, group[-1].at + 10)), group[-1].at + 300), 0.6, group[-1].score)
         i = j + 1
     return out
 
