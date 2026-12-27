@@ -1,5 +1,7 @@
 # Game nights are switched on (2026-12-27)
 
+**Later that day** the owner decided that a recording takes the TV over no matter what is on it, and asked to drop rules that only add code. Everything about the TV being in use is gone: the refusal, idle times, its alert and its exit code. What is said about it below is history.
+
 `game-night.service` is enabled on the recording server and records the confirmed antenna games by itself. The rehearsal service is disabled. `watch-alerts` is disabled too, because the runner starts its own alerts. The first automatic game is Tue Dec 29, tip-off 7:00 PM Central on 5.1, recording from 6:25 PM.
 
 ## What the shortened rehearsal found
@@ -21,7 +23,6 @@ The jump now takes the nearest copy. That fix passed with the imitation Guide on
 
 ## Open
 - The first try after a channel change sometimes saves nothing. The retry has worked each time. Cause unknown.
-- Not tried on the real TV: the screensaver rule, a game taking the TV from Home after 20 minutes, the new "TV is in use" alert on a phone.
 - The Guide map goes stale after a channel scan. The slow search still works then. Run `record_channel.py --map` again (about 10 minutes, TV on the antenna).
 - NBC has not been tried with the replay labels.
 - Later: moving older games to the USB drive, removing raw copies, the watch-position test.

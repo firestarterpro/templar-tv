@@ -1,5 +1,7 @@
 """Tune the TV to an antenna channel and record it. Runs in the foreground until the recording ends.
 
+It takes the TV over whatever is on it.
+
 python record_channel.py --channel 29.1 --minutes 180 --title "Game Away at Home"
 python record_channel.py --learn 5.1     save the picture of the channel now highlighted in the Guide
 python record_channel.py --map           save the order of the whole Guide, so that channels are found fast
@@ -9,19 +11,17 @@ ANTENNA_TILES (folder with the learned pictures, default: tiles beside this file
 As soon as the recording folder exists, its path is printed on a line starting with "folder: ".
 
 Exit codes: 0 finished as planned, 1 unexpected error, 2 wrong arguments, 3 could not reach the TV,
-4 TV in use, left alone, 5 could not tune, 6 already recording, 7 stopped early, 8 tuned but nothing was saved.
+5 could not tune, 6 already recording, 7 stopped early, 8 tuned but nothing was saved.
 """
 import argparse, datetime as dt, json, os, re, signal, subprocess as sp, sys, threading, time
 from pathlib import Path
 import capture, recorder
 
-OK, ERROR, USAGE, NO_TV, IN_USE, NO_TUNE, BUSY, EARLY, EMPTY = range(9)
+OK, ERROR, USAGE, NO_TV, NO_TUNE, BUSY, EARLY, EMPTY = 0, 1, 2, 3, 5, 6, 7, 8
 TILES = Path(os.getenv('ANTENNA_TILES') or Path(__file__).resolve().parent / 'tiles')
-QUIET = 20 * 60          # seconds without a button press before the TV counts as free
 BOX = (104, 252, 552, 700)   # the highlighted channel's tile on the TV's 1920x1080 Guide
 GUIDE, SELECT, UP, DOWN, WAKE, HOME = 172, 23, 19, 20, 224, 3
 LIVE = 'com.amazon.tv.livetv'
-HOMES = ('com.amazon.tv.launcher', 'com.amazon.firehomestarter')     # besides the one the TV names itself
 
 
 class Stop(Exception):
@@ -71,18 +71,6 @@ def write_job(job, title, channel, end):
     new.replace(path)
 
 
-def waiting(job, channel, why=None):
-    """Note in jobs/<id>.waiting that the TV is in use, for watch.py. Without a reason, remove the note."""
-    path = capture.LIBRARY / 'jobs' / f'{job}.waiting'
-    if why is None:
-        path.unlink(missing_ok=True)
-        return
-    path.parent.mkdir(exist_ok=True)
-    new = path.with_suffix('.tmp')
-    new.write_text(json.dumps(dict(at=dt.datetime.now().astimezone().isoformat(timespec='seconds'), channel=channel, reason=why)), encoding='utf8')
-    new.replace(path)
-
-
 def reach():
     for _ in range(4):
         try:
@@ -106,66 +94,9 @@ def reach():
         raise Stop(NO_TV, str(e))
 
 
-def ours(set_now=False):
-    """When a recorder last pressed a button, so that it is not mistaken for a person."""
-    p = capture.LIBRARY / 'last-key'
-    try:
-        if set_now:
-            p.write_text(str(time.time()))
-        return float(p.read_text())
-    except (OSError, ValueError):
-        return 0.0
-
-
-def app_in(text):
-    """The package in front, from dumpsys window."""
-    m = re.search(r'mCurrentFocus=.*?([\w.]+)/', text)
-    return m[1] if m else ''
-
-
-def playing():
-    """Apps other than live TV that are playing something."""
-    found, app = set(), ''
-    for line in recorder.remote('dumpsys media_session').splitlines():
-        if m := re.search(r'package=([\w.]+)', line):
-            app = m[1]
-        if re.search(r'state=PlaybackState \{state=(3|PLAYING)\b', line) and app != LIVE:
-            found.add(app or 'an app')
-    return found
-
-
-def in_use(game=False):
-    """A reason to leave the TV alone, or None. An HDMI input has a package of its own, so it is never taken. A TV left alone on a screensaver is free, and for a game so is one left on Home."""
-    t = recorder.remote("dumpsys power | grep -E 'mWakefulness=|mLastUserActivityTime='; dumpsys window | grep mCurrentFocus")
-    saver = 'mWakefulness=Dreaming' in t
-    if 'mWakefulness=Awake' not in t and not saver:
-        return None
-    m = re.search(r'mLastUserActivityTime=\d+ \((\d+) ms', t)
-    quiet = int(m[1]) / 1000 if m else 0
-    app = app_in(t)
-    if saver or app != LIVE:
-        front = 'a screensaver' if saver else app or 'an unknown screen'
-        away = f'the TV is on and not showing the antenna, in front: {front}'
-        if not saver:
-            if not game:
-                return away
-            home = recorder.remote('cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME')
-            if app not in HOMES and not (app and f'{app}/' in home):
-                return away
-        if on := playing():
-            return f'{away}, playing: {", ".join(sorted(on))}'
-        if quiet < QUIET:
-            return f'{away}, last button {quiet / 60:.0f} minutes ago'
-        return None
-    if quiet < QUIET and time.time() - quiet > ours() + 20:
-        return f'someone pressed a button {quiet / 60:.0f} minutes ago'
-
-
 def key(n, wait, times=1):
     """Press a button. Each command takes the TV about 2 seconds, so presses of one button go in one command."""
-    ours(True)
     recorder.remote('input keyevent' + f' {n}' * times)
-    ours(True)
     time.sleep(wait)
 
 
@@ -305,11 +236,6 @@ def tune(channel, fast=True):
 def run(channel, minutes, title, stop, job=None):
     held = lock()
     reach()
-    why = in_use(title.startswith('Game '))
-    if job:
-        waiting(job, channel, why)
-    if why:
-        raise Stop(IN_USE, why)
     end, shown = time.time() + minutes * 60, [None, 0, '']
     if job:
         write_job(job, title, channel, end)
@@ -318,8 +244,6 @@ def run(channel, minutes, title, stop, job=None):
         if shown[0] != path.parent:
             shown[0] = path.parent
             print(f'folder: {path.parent}', flush=True)
-        if state == 'Recording' and shown[2] in ('', 'Starting'):
-            ours(True)      # the recorder pressed Select itself
         if state != shown[2] or time.time() - shown[1] > 300:
             shown[1:] = [time.time(), state]
             say(state, d['elapsed'], 's', d['bytes'], 'bytes, stalls', d['stalls'], 'gaps', d['gaps'])
@@ -365,8 +289,6 @@ def main():
     try:
         if a.map:
             reach()
-            if why := in_use():
-                raise Stop(IN_USE, why)
             open_live()
             key(GUIDE, 5)
             say('rows saved:', map_guide())

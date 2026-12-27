@@ -92,29 +92,6 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(len(parts), 2)
         self.assertTrue(parts[1].endswith('part 2'))
 
-    def test_tv_in_use_is_tried_again_until_the_end(self):
-        game = schedule.parse(dict(events=[event('1', self.started, ['KFAA-TV'])]))[0]
-        schedule.write('schedule.json', [game])
-        begin, end = schedule.window(game)
-        busy = f'"{sys.executable}" -c "raise SystemExit(4)"'.replace('\\', '/')
-        with mock.patch.dict(os.environ, ANTENNA_RECORD_CMD=busy), mock.patch.object(schedule, 'now') as now:
-            for minutes in (1, 2.1, 30, 200):
-                now.return_value = begin + dt.timedelta(minutes=minutes)
-                self.assertTrue(schedule.step())
-                self.assertFalse(schedule.step())       # not twice within a minute
-                self.assertFalse(schedule.read('jobs.json', {})['1']['complete'])
-            now.return_value = end
-            self.assertFalse(schedule.step())
-        now = schedule.now()
-        jobs = schedule.read('jobs.json', {})
-        jobs['1']['retry_after'] = now.isoformat()
-        schedule.write('jobs.json', jobs)
-        with self.command('Timer ended'):
-            self.assertTrue(schedule.step())            # the TV came free
-        self.assertTrue(schedule.read('jobs.json', {})['1']['complete'])
-        job = json.loads((self.library / 'jobs' / f'{schedule.job_id(game)}.json').read_text())
-        self.assertEqual((job['channel'], job['station']), ('29.1', 'KFAA'))
-
     def test_deliberate_stop_is_not_restarted(self):
         schedule.write('schedule.json', schedule.parse(dict(events=[event('1', self.started, ['KFAA-TV'])])))
         with self.command('Stopped by user'):

@@ -47,7 +47,7 @@ TILES = Path(os.getenv('ANTENNA_TILES') or ROOT / 'tiles')
 TESTED = set(os.getenv('ANTENNA_TESTED', '29.1').split(','))
 # Exit codes of record_channel.py (see INTERFACES.md).
 EXITS = {0: 'finished as planned', 1: 'unexpected error', 2: 'wrong arguments', 3: 'could not reach the TV',
-         4: 'TV in use, left alone', 5: 'could not tune', 6: 'already recording', 7: 'stopped early',
+         5: 'could not tune', 6: 'already recording', 7: 'stopped early',
          8: 'tuned, but nothing was saved'}
 # A failed tune presses buttons on the TV, so it is not repeated as quickly.
 SLOW_RETRY = {1, 2, 5, 8}
@@ -197,10 +197,6 @@ def busy():
     return False
 
 
-def station_of(channel):
-    return next((station.removesuffix('-TV') for station, number in CHANNELS if number == channel), None)
-
-
 def publish_job(game, title, end):
     """Write jobs/<id>.json before touching the TV, so watch.py can tell when nothing gets recorded."""
     path = LIBRARY / 'jobs' / f'{job_id(game)}.json'
@@ -208,7 +204,7 @@ def publish_job(game, title, end):
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix('.tmp')
-    tmp.write_text(json.dumps(dict(id=job_id(game), title=title, channel=game['channel'], station=station_of(game['channel']), start=window(game)[0].isoformat(),
+    tmp.write_text(json.dumps(dict(id=job_id(game), title=title, channel=game['channel'], start=window(game)[0].isoformat(),
                                    end=end.isoformat(), requested_by='schedule'), indent=2), encoding='utf-8')
     tmp.replace(path)
 
