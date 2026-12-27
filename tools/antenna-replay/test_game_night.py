@@ -11,6 +11,8 @@ class Runner(unittest.TestCase):
         os.environ['ANTENNA_PUBLISH'] = '1'
         self.active, self.started, self.logs = set(), [], []
         g.alive = lambda unit: unit in self.active
+        self.near = False
+        g.recording_near = lambda: self.near
         g.log = lambda *a: self.logs.append(' '.join(map(str, a)))
 
         def start(unit, command, options=(), wait=False):
@@ -35,7 +37,8 @@ class Runner(unittest.TestCase):
     def end(self, folder, name, code):
         self.active.discard(g.unit_of(name, folder))
         path = folder / 'helpers' / f'{name}.json'
-        g.write(path, dict(g.read(path), code=code))
+        self.clock = getattr(self, 'clock', 0) + 1
+        g.write(path, dict(g.read(path), code=code, started=f'2999-01-01T00:00:{self.clock:02}', ended=f'2999-01-01T00:00:{self.clock:02}'))
 
     def take(self):
         self.started.clear()
@@ -52,8 +55,29 @@ class Runner(unittest.TestCase):
         self.end(f, 'snippets', 0)
         self.assertEqual(self.take(), [])
         self.end(f, 'marks', 0)
+        for name in ('replays', 'claims', 'segments'):      # one at a time
+            self.assertEqual(self.take(), [name])
+            self.assertEqual(self.take(), [])
+            self.end(f, name, 0)
+        self.assertEqual(self.take(), [])
+
+    def test_labels_do_not_wait_for_ever_for_the_replays(self):
+        f = self.recording(state='Timer ended')
+        for name in ('publish', 'snippets', 'marks'):
+            g.write(f / 'helpers' / f'{name}.json', dict(code=0, tries=1))
+        self.near = True                    # another recording is on or due
+        self.assertEqual(self.take(), ['claims'])
+        self.end(f, 'claims', 0)
+        self.assertEqual(self.take(), [])
+        os.utime(f / 'status.json', (time.time() - g.PATIENCE - 60,) * 2)
         self.assertEqual(self.take(), ['segments'])
         self.end(f, 'segments', 0)
+        self.assertEqual(self.take(), [])
+        self.near = False
+        self.assertEqual(self.take(), ['replays'])
+        self.end(f, 'replays', 0)
+        self.assertEqual(self.take(), ['relabel'])
+        self.end(f, 'relabel', 0)
         self.assertEqual(self.take(), [])
 
     def test_failing_helper_is_retried_twice_and_the_rest_goes_on(self):
@@ -63,6 +87,11 @@ class Runner(unittest.TestCase):
         for _ in range(5):
             self.end(f, 'marks', 1)
             count += self.take().count('marks')
+        for _ in range(4):
+            self.end(f, 'replays', 1)
+            self.take()
+        self.end(f, 'claims', 0)
+        self.take()
         self.assertEqual(count, 3)
         self.assertTrue(g.read(f / 'helpers/segments.json')['tries'])
         self.assertEqual(sum('marks given up' in x for x in self.logs), 1)

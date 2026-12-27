@@ -200,17 +200,16 @@ def order():
 def jump(picture):
     """Go straight to the channel with the saved order. True when it is highlighted."""
     rows = order()
-    there = next((i for i, r in enumerate(rows) if same(r, picture)), None)
-    for turn in range(5):       # the Guide can drop presses, so look where it is and correct
+    there = [i for i, r in enumerate(rows) if same(r, picture)]
+    for _ in range(6):       # the Guide can drop presses, so look where it is and correct
         now = tile()
         if same(now, picture):
             return True
-        here = next((i for i, r in enumerate(rows) if same(r, now)), None)
-        if here is None or there is None:
+        here = [i for i, r in enumerate(rows) if same(r, now)]
+        if not here or not there:
             return False
-        n = there - here
-        if turn < 2 and abs(n) > len(rows) / 2:
-            n -= len(rows) if n > 0 else -len(rows)     # shorter around the end
+        # Favourites are listed twice, on top and in their usual place. Try the nearest pair, around the end too.
+        n = min((t - h + around for h in here for t in there for around in (-len(rows), 0, len(rows))), key=abs)
         key(DOWN if n > 0 else UP, 2, min(abs(n), 20))
     return False
 

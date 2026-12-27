@@ -10,8 +10,10 @@ if len(sys.argv) > 1:
     import capture, record_channel as rc, recorder
     rc.time.sleep = lambda s: None
     rows = ['2.1', '4.1', '5.1', '8.1', '29.1']
+    if case == 'twice':     # favourites on top and again in their place
+        rows = ['29.1', '5.1'] + [f'6.{n}' for n in range(1, 9)] + ['4.1', '5.1', '29.1']
     tv = dict(at=0, guide=False, tuned='4.1', log=[])
-    look = lambda c: bytes([10 + 40 * rows.index(c)]) * 21904
+    look = lambda c: bytes([10 + (18 if case == 'twice' else 40) * rows.index(c)]) * 21904
 
     def remote(cmd):
         if case == 'no_tv':
@@ -64,11 +66,11 @@ if len(sys.argv) > 1:
     recorder.remote, recorder.SERIAL, recorder.TV = remote, 'SIM', 'sim'
     recorder.find_usb, recorder.cmd, capture.record = (lambda: 'x'), (lambda *a: ''), record
     rc.tile = lambda: look(rows[tv['at']]) if tv['guide'] else b''
-    for c in rows[:4 if case == 'no_picture' else 5]:
+    for c in rows[:4 if case == 'no_picture' else 99]:
         (rc.TILES / f'{c}.gray').write_bytes(look(c))
-    if case in ('map', 'stale_map'):
+    if case in ('map', 'stale_map', 'twice'):
         (rc.TILES / 'guide').mkdir()
-        for n, c in enumerate(rows if case == 'map' else rows[::-1]):
+        for n, c in enumerate(rows[::-1] if case == 'stale_map' else rows):
             (rc.TILES / f'guide/{n:03}.gray').write_bytes(look(c))
     if case == 'on_channel':
         tv['tuned'] = '29.1'
@@ -89,6 +91,8 @@ if len(sys.argv) > 1:
         assert 'com.netflix' in json.loads((lib / 'jobs/j-1.waiting').read_text())['reason']
     if case == 'game_home':
         assert not (lib / 'jobs/j-1.waiting').exists()
+    if case == 'twice':
+        assert tv['log'] == [172, 20, 20, 23], tv['log']      # to the nearest of the two
     if case == 'map':
         assert tv['log'] == [172, 19, 19, 23], tv['log']      # around the end in one go
     if case == 'job':
@@ -97,7 +101,7 @@ if len(sys.argv) > 1:
         assert (j['id'], j['title'], j['channel'], length.seconds) == ('j-1', 'Test', '29.1', 300), j
     sys.exit(code)
 
-WANT = dict(ok=0, map=0, stale_map=0, on_channel=0, job=0, from_env=0, up_or_down=0, second_try=0, bad_args=2, no_tv=3, in_use=4, netflix=4, home=4, hdmi=4, game_hdmi=4, saver=0, game_home=0, game_home_fresh=4, game_home_plays=4,
+WANT = dict(ok=0, map=0, twice=0, stale_map=0, on_channel=0, job=0, from_env=0, up_or_down=0, second_try=0, bad_args=2, no_tv=3, in_use=4, netflix=4, home=4, hdmi=4, game_hdmi=4, saver=0, game_home=0, game_home_fresh=4, game_home_plays=4,
             game_netflix=4, game_netflix_plays=4, game_saver_netflix=0, game_saver_fresh=4, game_saver_plays=4, no_picture=5, locked=6, running=6, early=7, empty=8)
 failed = 0
 for case, code in WANT.items():

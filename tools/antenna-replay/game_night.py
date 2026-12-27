@@ -8,7 +8,9 @@ The recorder and every helper run as their own systemd user units. So a crashing
 recorder, and restarting this program neither stops a recording nor starts a helper twice.
 
 While a scheduled recording runs: live_publish.py (games only) and commercials.py --follow.
-When it has ended: snippets.py once, and segments.py once the commercials are marked.
+When it has ended: snippets.py once. For a game, once the commercials are marked: replays.py, stat_claims.py and
+segments.py, one at a time. replays.py keeps many cores busy, so it waits while something records or is about to.
+If that takes too long the labels are made without the replays, and made again when those are there.
 A helper that fails is started again at most twice. Results are in <recording>/helpers/<name>.json.
 
 Settings (environment), besides those of the programs it starts:
@@ -25,6 +27,9 @@ ACTIVE = ('Starting', 'Recording', 'Waiting', 'Paused')
 STALE = 600             # a recorder that has written nothing for this long is gone
 RECENT = 24 * 3600      # older recordings are left as they are
 TRIES = 3
+SOON = 30 * 60          # replays.py does not start this shortly before a recording
+PATIENCE = 2 * 3600     # the labels wait this long for the replays
+AFTER = ('replays', 'claims', 'segments', 'relabel')     # one of these at a time
 LENGTH_MATCH = 5        # seconds the raw and the playable copy may differ
 LOW = ('Nice=19', 'IOSchedulingClass=idle', 'CPUWeight=20', 'IOWeight=10')
 SERVICES = dict(schedule=['schedule.py', 'run'], overtime=['overtime.py', str(LIBRARY)], watch=['watch.py'])
@@ -78,7 +83,10 @@ def command(name, folder):
         publish=['live_publish.py', str(folder), '--watch', '--first-part'],
         marks=['commercials.py', video, '--follow', '--library', str(LIBRARY)],
         snippets=['snippets.py', str(folder)],
-        segments=['segments.py', video])[kind]
+        replays=['replays.py', video],
+        claims=['stat_claims.py', video, '--library', str(LIBRARY)],
+        segments=['segments.py', video],
+        relabel=['segments.py', video])[kind]
 
 
 def helper(name, folder):
@@ -105,8 +113,24 @@ def wanted(folder, status, running):
         if (folder / 'channels.jsonl').exists():
             names.append('snippets')
         if game:
-            names += [s for s, m in zip(each('segments'), each('marks')) if settled(folder, m)]
+            for marks, replays, claims, segments, relabel in zip(*map(each, ('marks', *AFTER))):
+                if not settled(folder, marks):
+                    continue
+                names += [replays, claims]
+                if settled(folder, replays) or time.time() - (folder / 'status.json').stat().st_mtime > PATIENCE:
+                    names.append(segments)
+                found, made = (read(folder / 'helpers' / f'{n}.json') for n in (replays, segments))
+                if found.get('code') == 0 and made.get('code') == 0 and made['started'] < found['ended']:
+                    names.append(relabel)
     return names
+
+
+def recording_near():
+    """Something records now, or is due soon."""
+    import schedule
+    now = schedule.now()
+    return schedule.busy() or any(
+        schedule.window(g)[0] - schedule.dt.timedelta(seconds=SOON) <= now < schedule.end_of(g) for g in schedule.games() + schedule.reairs())
 
 
 def settled(folder, name):
@@ -132,11 +156,17 @@ def recordings():
 
 
 def tick():
-    for folder, status, running in recordings():
+    kind = lambda name: name.partition('-')[0]
+    found = list(recordings())
+    taken = any(kind(name) in AFTER and alive(unit_of(name, folder))
+                for folder, status, running in found for name in wanted(folder, status, running))
+    for folder, status, running in found:
         for name in wanted(folder, status, running):
             path = folder / 'helpers' / f'{name}.json'
             note, unit = read(path), unit_of(name, folder)
             if note.get('code') == 0 or note.get('gave_up') or alive(unit):
+                continue
+            if kind(name) in AFTER and (taken or kind(name) == 'replays' and note.get('tries', 0) < TRIES and recording_near()):
                 continue
             tries = note.get('tries', 0)
             if tries:
@@ -147,6 +177,7 @@ def tick():
                 continue
             write(path, dict(tries=tries + 1, started=time.strftime('%Y-%m-%dT%H:%M:%S')))
             code = systemd_run(unit, [sys.executable, str(ROOT / 'game_night.py'), 'helper', name, str(folder)], LOW)
+            taken = taken or kind(name) in AFTER
             log(f'{name} started: {folder.name}' if code == 0 else f'{name} could not be started (code {code}): {folder.name}')
 
 
