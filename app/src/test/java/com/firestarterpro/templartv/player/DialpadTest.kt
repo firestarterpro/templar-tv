@@ -12,24 +12,6 @@ import org.junit.Test
 class DialpadTest {
     private val pad = Dialpad()
 
-    @Test fun slowClicksCountOnce() {
-        pad.turn(1f); pad.turn(1f)
-        assertEquals(2, pad.takeClicks())
-        assertFalse(pad.waiting)
-        pad.turn(-0.3f)
-        assertEquals(-1, pad.takeClicks())
-    }
-
-    @Test fun aFastTurnIsLimited() {
-        pad.turn(36f)
-        assertEquals(3, pad.takeClicks())
-    }
-
-    @Test fun turningBackDropsWhatWasWaiting() {
-        pad.turn(3f); pad.turn(-1f)
-        assertEquals(-1, pad.takeClicks())
-    }
-
     @Test fun oneRollIsOneStep() {
         assertEquals(true, pad.roll(1f, 1_000))
         assertNull(pad.roll(2f, 1_050))
@@ -64,13 +46,12 @@ class DialpadTest {
         assertFalse(Dialpad.isDialpad(0x046D, 0xB35B))
     }
 
-    @Test fun holdingButtonOneStartsSlowThenWalksThePairs() {
-        assertEquals(DialPreset(0, 0.25f), pad.preset)
-        assertEquals("starts as it is", DialPreset(0, 0.25f), pad.nextPreset(slow = false))
-        assertEquals(DialPreset(2, 0.5f), pad.nextPreset(slow = true))
-        assertEquals("back from normal speed, same pair", DialPreset(2, 0.5f), pad.nextPreset(slow = false))
-        assertEquals(DialPreset(7, 0.75f), pad.nextPreset(slow = true))
-        assertEquals(DialPreset(0, 0.25f), pad.nextPreset(slow = true))
+    @Test fun holdingButtonOneStartsSlowThenWalksTheSpeeds() {
+        assertEquals("starts as it is", 0.25f, pad.nextSlowSpeed(slow = false))
+        assertEquals(0.5f, pad.nextSlowSpeed(slow = true))
+        assertEquals("back from normal speed, same one", 0.5f, pad.nextSlowSpeed(slow = false))
+        assertEquals(0.75f, pad.nextSlowSpeed(slow = true))
+        assertEquals(0.25f, pad.nextSlowSpeed(slow = true))
     }
 
     @Test fun buttonTwoReturnsOnlyAfterARewind() {

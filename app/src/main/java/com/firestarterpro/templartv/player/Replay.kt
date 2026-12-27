@@ -57,6 +57,12 @@ class FrameStepper {
     /** Playback or a jump moved on: steps count from the picture on screen again. */
     @Synchronized fun moved() { expectedUs = null }
 
+    /** A jump to a spot whose picture isn't known yet: steps count from the player's position until it shows. */
+    @Synchronized fun jumped() {
+        expectedUs = null
+        shownUs = null
+    }
+
     /** Another video. */
     @Synchronized fun reset() {
         gaps.clear()
