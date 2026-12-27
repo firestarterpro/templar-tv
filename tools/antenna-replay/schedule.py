@@ -18,6 +18,9 @@ Settings (environment):
   ANTENNA_FEED        another schedule address, such as a file:// made up for a rehearsal.
   ANTENNA_GAME_MIN    length of a game recording, counted from the early start (225).
 
+A KFAA game whose recording failed, never started or has real gaps gets a backup from a re-air
+(see reair.py). It is titled "... re-air", and a live game always comes first.
+
 A game marked unconfirmed is not recorded unless overrides.json gives it a channel.
 
 overrides.json: {"skip": ["<game id>"], "channel": {"<game id>": "29.1"}}
@@ -26,6 +29,7 @@ import datetime as dt, json, os, shlex, subprocess, sys, time, urllib.request
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from game_length import GAME_MINUTES, PREGAME_MINUTES
+import reair
 
 ROOT = Path(__file__).resolve().parent
 FEED = os.getenv('ANTENNA_FEED') or 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/dal/schedule'
@@ -92,12 +96,20 @@ def parse(feed):
     return games
 
 
+def finals(feed, saved):
+    """Saved games of the last two days that are now final: kept, so a missed one can get a backup."""
+    done = {str(e['id']) for e in feed['events'] if e['competitions'][0]['status']['type']['name'] == 'STATUS_FINAL'}
+    return [g for g in saved if g['id'] in done and now() - dt.datetime.fromisoformat(g['start']) < dt.timedelta(hours=48)]
+
+
 def refresh():
     """Fetch the schedule. On any failure the last good copy is kept."""
     try:
         request = urllib.request.Request(FEED, headers={'User-Agent': 'antenna-scheduler'})
         with urllib.request.urlopen(request, timeout=30) as response:
-            games = parse(json.load(response))
+            feed = json.load(response)
+        games = parse(feed)
+        games += finals(feed, read('schedule.json', []))
         if not games and read('schedule.json', []):
             log('Feed listed no upcoming games. Keeping the saved schedule.')
         else:
@@ -118,6 +130,8 @@ def games():
 
 def window(game):
     start = dt.datetime.fromisoformat(game['start'])
+    if game.get('reair'):
+        return start - dt.timedelta(minutes=2), dt.datetime.fromisoformat(game['end'])
     return start - EARLY, start - EARLY + LENGTH
 
 
@@ -285,9 +299,67 @@ def file_games():
         write('jobs.json', jobs)
 
 
-def step():
-    """Record the game that is on now, if any. Returns True if the recorder ran."""
+def reairs():
+    """Backup jobs waiting or running."""
+    return read('reairs.json', [])
+
+
+def plan_reairs():
+    """After a KFAA game's job (or its last backup) ends without a good recording, add the next re-air."""
+    jobs = read('jobs.json', {})
     for game in games():
+        if game.get('station') != 'KFAA-TV' or game['channel'] != '29.1':
+            continue
+        tip = dt.datetime.fromisoformat(game['start'])
+        if now() - tip > dt.timedelta(hours=48):
+            continue
+        backups = [r for r in reairs() if r['of'] == game['id']]
+        entry = backups[-1] if backups else game
+        job = jobs.get(entry['id']) or dict(parts=[], filed=[])
+        end = end_of(entry)
+        if job.get('running') or not job.get('complete') and now() < end - dt.timedelta(minutes=5):
+            continue
+        change = control(entry)
+        found = [LIBRARY / p for p in job['parts']]
+        stopped = found and status_of(found[-1]).get('state', '').startswith('Stopped by user')
+        # A recording the owner stopped on purpose is left at that.
+        if change.get('by') == 'owner' and change.get('stop') or stopped and change.get('by') != 'overtime':
+            continue
+        # A re-air is measured from its own start, a live game from tip-off.
+        measured = dt.datetime.fromisoformat(entry['start'])
+        if reair.good(found, measured, status_of):
+            continue
+        after = measured if backups else tip
+        # Look the listing up again at most every half hour.
+        looked = read('looked.json', {})
+        if game['id'] in looked and now() - dt.datetime.fromisoformat(looked[game['id']]) < dt.timedelta(minutes=30):
+            continue
+        looked[game['id']] = now().isoformat()
+        write('looked.json', looked)
+        live_end = min(end, now()) if not backups else dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+        chosen = reair.choose(game['title'], tip, live_end, after, now())
+        if not chosen:
+            continue
+        start, end, source = chosen
+        # A backup never runs into a live game.
+        later = [window(g)[0] - dt.timedelta(minutes=3) for g in games() if window(g)[0] > start]
+        end = min([end] + later)
+        if end - max(start, now()) < dt.timedelta(minutes=30):
+            continue
+        number = len(backups) + 1
+        write('reairs.json', reairs() + [dict(
+            reair=True, of=game['id'], id=f"{game['id']}-reair{number}", channel=game['channel'],
+            title=f"{game['title']} re-air", start=start.astimezone(CENTRAL).isoformat(),
+            end=end.astimezone(CENTRAL).isoformat())])
+        log(f"Backup added for {game['title']}: re-air at {start.astimezone(CENTRAL):%a %I:%M %p} (from {source})")
+
+
+def step():
+    """Record the game that is on now, if any, else a due re-air. Returns True if the recorder ran."""
+    live_waiting = False
+    for game in games() + reairs():
+        if game.get('reair') and live_waiting:
+            break
         start, end = window(game)[0], end_of(game)
         if not start <= now() < end - dt.timedelta(minutes=5):
             continue
@@ -298,9 +370,12 @@ def step():
             job['complete'] = True
         if job.get('complete') or busy():
             save_job(game, job)
-            return False
+            live_waiting = live_waiting or not job.get('complete')
+            continue
         if job.get('retry_after') and now() < dt.datetime.fromisoformat(job['retry_after']):
-            return False
+            save_job(game, job)
+            live_waiting = True
+            continue
         attempt(game, job, end)
         return True
     return False
@@ -322,6 +397,7 @@ def run():
                 log(warning)
         try:
             step()
+            plan_reairs()
             if filing:
                 file_games()
         except Exception as e:
