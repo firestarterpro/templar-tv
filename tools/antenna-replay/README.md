@@ -75,7 +75,7 @@ The server must support Python 3, file locking and hard links. No new daemon is 
     python commercials.py "Recordings/<folder>/Replay.ts" --follow
     python segments.py "Recordings/<folder>/Replay.ts" --follow
 
-Labels pregame, the quarters and overtimes, breaks and halftime, timeouts, free throws, reviews, commercials and postgame, with scores, into `marks/segments-1.json` and `Replay.segments.srt`. It only reads the commercial marks and ESPN's play-by-play, so the files show the result. See the top of `segments.py`.
+Labels pregame, the quarters and overtimes, breaks and halftime, timeouts, free throws, reviews, commercials and postgame, with scores, into `marks/segments-1.json` and `Replay.segments.srt`. It reads the commercial marks and ESPN's play-by-play, so the files show the result. When a labeled timeout shows that a skip would land on a stats card, it moves the end of that commercial mark to just before play goes on. See the top of `segments.py`.
 
 ### One file per game
 
@@ -102,4 +102,4 @@ To mark breaks while a game is still recording, start it beside the recorder. It
 
     python commercials.py "Recordings/<folder>/Replay.ts" --follow
 
-It writes `marks/commercials-1.json`, `Replay.edl` and `Replay.commercials.srt` (also beside the linked copy under `ANTENNA_ARCHIVE`, which is how the TV gets them), and keeps one small copy of each distinct commercial with an air log in `Recordings/commercials/`. It needs only Python and FFmpeg. Tried on 2026-12-26 on two real recordings: every break was found, about 7 to 8 percent of program time was also marked, and telling single commercials apart is rougher than finding breaks. See the notes at the top of the file.
+It writes `marks/commercials-1.json`, `Replay.edl` and `Replay.commercials.srt` (also beside the linked copy under `ANTENNA_ARCHIVE`, which is how the TV gets them), and keeps one small copy of each distinct commercial with an air log in `Recordings/commercials/`. It needs only Python and FFmpeg. During a game a mark ends about 3 seconds before the live picture is back, not at the last commercial, so a skip also passes promos and bench shots. Checked by eye on one full game on 2026-12-26: all 21 breaks were marked, all 12 skips during play landed 2 to 5 seconds before the live picture, and 3 of 8 marks before, between or after play were 15 to 32 seconds off at an end. See the notes at the top of the file and `docs/handoffs/2026-12-26-commercial-edges.md`.
