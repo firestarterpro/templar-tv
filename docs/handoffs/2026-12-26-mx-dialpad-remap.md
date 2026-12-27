@@ -3,7 +3,8 @@
 Last updated: 2026-12-26 18:30 CST
 
 The owner found the first layout too technical and chose this one. It replaces the table in `2026-12-26-mx-dialpad.md`;
-the hardware facts there still hold. Built and unit tested. Not installed or tried on the TV.
+the hardware facts there still hold. Built and unit tested. Installed on the Streamer 2026-12-26 18:26 CST; it opens and plays, but the Dialpad controls
+were not yet tried by hand. Rollback: Templar-TV-combine\rollback\templar-installed-before-dialpad-remap-2026-12-26.apk.
 
 | Control | Does |
 |---|---|
