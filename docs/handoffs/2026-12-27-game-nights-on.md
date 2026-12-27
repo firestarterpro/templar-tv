@@ -22,6 +22,7 @@
 The jump now takes the nearest copy. That fix passed with the imitation Guide only.
 
 ## Open
+- HDMI 1 to 5.1 with a saved recording is unproven. The one test found 5.1 in 3 minutes, got no video on the first try, and the retry failed while the TV was being switched back to HDMI by hand.
 - The first try after a channel change sometimes saves nothing. The retry has worked each time. Cause unknown.
 - The Guide map goes stale after a channel scan. The slow search still works then. Run `record_channel.py --map` again (about 10 minutes, TV on the antenna).
 - NBC has not been tried with the replay labels.
