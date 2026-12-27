@@ -26,6 +26,12 @@ sealed interface RemoteAction {
     data object Replay : RemoteAction
     data object ToggleSlow : RemoteAction
     data object MarkAb : RemoteAction
+    /** Dialpad: between normal speed and the last slow one. */
+    data object DialSpeed : RemoteAction
+    /** Dialpad: slow motion, then the next step and speed. */
+    data object DialSlow : RemoteAction
+    /** Dialpad: instant replay, or back to the furthest spot after a rewind. */
+    data object ReplayOrReturn : RemoteAction
     data object ShowControls : RemoteAction
     data object HideLayer : RemoteAction
     data object Leave : RemoteAction
