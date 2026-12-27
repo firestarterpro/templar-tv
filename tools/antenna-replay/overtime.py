@@ -1,26 +1,25 @@
-"""Keep a game's recording job going while the game runs long, without ever learning or showing a score.
+"""End a game's recording job when its postgame show is done, however long the game runs.
 
 Runs beside the recorder and uses only the job files in INTERFACES.md:
 
     python overtime.py <library>
 
-A game is recorded for at least FLOOR, so ordinary overtime does not change the file length
-(a longer file would itself hint at a close game). After that the job's end moves forward only
-while the game is still being played or has not started, and never into the next job. Only the
-game's state is read from the public scoreboard; scores are discarded unread and nothing about
-the answer is logged. The exception is a job someone else has changed, which is left alone.
+While the game is on or has not started, the job's end keeps moving forward. Once the public
+scoreboard says it is final, the recording gets POSTGAME_MINUTES more and is then stopped,
+earlier or later than first planned. It never runs into the next job, and a job someone else
+has changed is left alone. If the scoreboard cannot be read, nothing is stopped early.
 """
 import datetime as dt
 import json, re, sys, time, urllib.request
 from pathlib import Path
-from game_length import GAME_MINUTES
+from game_length import GAME_MINUTES, POSTGAME_MINUTES
 
-FLOOR = GAME_MINUTES * 60  # shortest length of a real game recording, see game_length.py
+PLANNED = GAME_MINUTES * 60  # first planned end, see game_length.py
+POSTGAME = POSTGAME_MINUTES * 60
 REAL_GAME = 120 * 60  # shorter jobs are tests and are left alone
-TAIL = 10 * 60        # kept after the game is first seen to be over
 FALLBACK = 45 * 60    # extra time when the scoreboard cannot be read
-EXTRA = 3 * 3600      # never run longer than this past the floor or the job's own end
-LEAD = 15 * 60        # start asking this long before the planned end
+EXTRA = 3 * 3600      # never run longer than this past the first planned end
+ASK_AFTER = 60 * 60   # no game is over sooner than this
 STALE = 5 * 60
 STEP = 10 * 60        # how far the end moves at a time
 NOTICE = 2 * 60       # move it this long before the recorder would stop
@@ -64,7 +63,7 @@ def scoreboard(teams, start):
             try:
                 with urllib.request.urlopen(URL.format(league, day), timeout=10) as r:
                     state = read_state(json.load(r), teams)
-            except Exception:  # never report details, they could quote the answer
+            except Exception:
                 continue
             if state:
                 found[:] = [league]
@@ -73,15 +72,15 @@ def scoreboard(teams, start):
     return check
 
 
-class Ending:
-    """Whether a game recording may stop. Times are seconds since the recording's start."""
+class Game:
+    """What is known about one game. Times are seconds since its job started."""
 
     def __init__(self, planned, check):
         self.planned, self.check = planned, check
         self.state, self.seen, self.over_at = None, 0, None
 
     def ask(self, elapsed):
-        if elapsed < self.planned - LEAD:
+        if elapsed < ASK_AFTER:
             return
         state = self.check()
         if not state:
@@ -92,16 +91,17 @@ class Ending:
             self.over_at = elapsed
         self.state, self.seen = state, elapsed
 
-    def done(self, at):
-        if at < self.planned:
-            return False
-        if at >= self.planned + EXTRA:
-            return True
-        if self.state == 'over':
-            return at >= self.over_at + TAIL
-        if self.state and at - self.seen <= STALE:
-            return False
-        return at >= max(self.planned, self.seen) + FALLBACK
+    def move(self, elapsed, end):
+        """(new end, stop now) for a recording currently planned to end at `end`."""
+        cap = self.planned + EXTRA
+        if self.over_at is not None:
+            finish = min(self.over_at + POSTGAME, cap)
+            return max(end, finish), elapsed >= finish
+        if elapsed < end - NOTICE:
+            return end, False
+        if self.state and elapsed - self.seen <= STALE:
+            return min(end + STEP, cap), False
+        return max(end, min(max(self.planned, self.seen) + FALLBACK, cap)), False
 
 
 def _read(path):
@@ -115,8 +115,8 @@ def _epoch(text):
     return dt.datetime.fromisoformat(text).timestamp()
 
 
-def tick(library, now, endings, checker=scoreboard):
-    """Look at every job once and move an end forward where a game needs it."""
+def tick(library, now, games, checker=scoreboard):
+    """Look at every job once, then extend or stop the games that need it."""
     library = Path(library)
     jobs = [j for p in sorted((library / 'jobs').glob('*.json')) if not p.name.endswith('.control.json')
             for j in [_read(p)] if {'id', 'title', 'start', 'end'} <= j.keys()]
@@ -136,25 +136,24 @@ def tick(library, now, endings, checker=scoreboard):
             current = _epoch(status.get('planned_end') or control.get('end') or job['end'])
             if now > current:
                 continue
-            planned = max(end - start, FLOOR)
-            if job['id'] not in endings:
-                endings[job['id']] = Ending(planned, checker(teams, start))
-            ending = endings[job['id']]
-            ending.ask(now - start)
-            new = start + planned
-            if current >= new:
-                if now < current - NOTICE or ending.done(current - start):
-                    continue
-                new = min(current + STEP, start + planned + EXTRA)
+            if job['id'] not in games:
+                games[job['id']] = Game(max(end - start, PLANNED), checker(teams, start))
+            game = games[job['id']]
+            game.ask(now - start)
+            new, stop = game.move(now - start, current - start)
+            new += start
             later = [_epoch(j['start']) for j in jobs if _epoch(j['start']) > start]
             if later:
                 new = min(new, min(later) - GAP)
-            if new <= current:
+            if new <= current and not stop:
                 continue
             zone = dt.datetime.fromisoformat(job['end']).tzinfo
+            change = dict(stop=stop, by='overtime',
+                          reason='postgame show recorded' if stop else 'game or postgame show still on')
+            if not stop:
+                change['end'] = dt.datetime.fromtimestamp(new, zone).isoformat(timespec='seconds')
             tmp = control_path.with_suffix('.tmp')
-            tmp.write_text(json.dumps({'end': dt.datetime.fromtimestamp(new, zone).isoformat(timespec='seconds'),
-                                       'stop': False, 'by': 'overtime', 'reason': 'game recording'}), encoding='utf8')
+            tmp.write_text(json.dumps(change), encoding='utf8')
             tmp.replace(control_path)
         except (OSError, ValueError, TypeError):
             continue  # one bad job file must not stop the others
@@ -163,7 +162,7 @@ def tick(library, now, endings, checker=scoreboard):
 if __name__ == '__main__':
     if len(sys.argv) != 2:
         sys.exit('Use: python overtime.py <library folder>')
-    endings = {}
+    games = {}
     while True:
-        tick(sys.argv[1], time.time(), endings)
+        tick(sys.argv[1], time.time(), games)
         time.sleep(TICK)

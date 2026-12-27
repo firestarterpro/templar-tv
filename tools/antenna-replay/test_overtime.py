@@ -5,7 +5,7 @@ from pathlib import Path
 import overtime as o
 
 START = dt.datetime.fromisoformat('2027-01-04T19:00:00-06:00')
-P = o.FLOOR
+P, POST = o.PLANNED, o.POSTGAME
 
 
 def iso(seconds):
@@ -33,32 +33,37 @@ class Jobs(unittest.TestCase):
         return json.loads(p.read_text()) if p.exists() else None
 
     def run_job(self, states, end=3 * 3600):
-        """Play a recorder that obeys the control file. Returns when it would stop."""
-        endings, now = {}, 0
+        """Play a recorder that obeys the control file. Returns when it stops."""
+        games, now = {}, 0
         while now < end:
-            o.tick(self.lib, START.timestamp() + now, endings, lambda teams, start: lambda: states(now))
-            c = self.control()
-            end = offset(c['end']) if c else end
+            o.tick(self.lib, START.timestamp() + now, games, lambda teams, start: lambda: states(now))
+            c = self.control() or {}
+            if c.get('stop'):
+                return now
+            end = offset(c['end']) if 'end' in c else end
             now += o.TICK
         return end
 
-    def test_finished_game_keeps_the_floor_length(self):
-        self.assertEqual(self.run_job(lambda t: 'over' if t > 9000 else 'live'), P)
+    def ends_after(self, final, states=None):
+        end = self.run_job(states or (lambda t: 'over' if t >= final else 'live'))
+        self.assertTrue(final + POST <= end <= final + POST + o.TICK, end)
 
-    def test_long_game_runs_on_then_stops(self):
-        end = self.run_job(lambda t: 'over' if t > P + 1200 else 'live')
-        self.assertTrue(P + 1200 + o.TAIL - o.STEP <= end <= P + 1200 + o.TAIL + o.STEP, end)
-        self.assertGreater(end, P + 1200)
+    def test_short_game_stops_early_after_the_postgame_show(self):
+        self.ends_after(7500)
+        self.assertLess(7500 + POST, P)
 
-    def test_game_ending_just_before_the_floor_gets_more(self):
-        self.assertGreater(self.run_job(lambda t: 'over' if t > P - 150 else 'live'), P)
+    def test_long_game_keeps_its_whole_postgame_show(self):
+        self.ends_after(P + 1800)
+
+    def test_game_ending_just_before_the_planned_end(self):
+        self.ends_after(P - 60)
 
     def test_delayed_start_counts_as_still_on(self):
-        self.assertGreater(self.run_job(lambda t: 'pre' if t < P + 1800 else 'over'), P + 1800)
+        self.ends_after(P + 1800, lambda t: 'pre' if t < P + 1800 else 'over')
 
-    def test_scoreboard_never_readable(self):
-        end = self.run_job(lambda t: None)
-        self.assertTrue(P + o.FALLBACK <= end <= P + o.FALLBACK + o.STEP, end)
+    def test_scoreboard_never_readable_runs_long_and_is_never_stopped(self):
+        self.assertEqual(self.run_job(lambda t: None), P + o.FALLBACK)
+        self.assertFalse(self.control()['stop'])
 
     def test_hard_cap(self):
         self.assertEqual(self.run_job(lambda t: 'live'), P + o.EXTRA)
@@ -80,9 +85,9 @@ class Jobs(unittest.TestCase):
     def test_a_paused_recording_is_still_extended(self):
         (self.lib / 'r').mkdir()
         for state in ('Paused, no signal', 'Paused, not antenna | Possible gap in replay'):
-            (self.lib / 'r' / 'status.json').write_text(json.dumps(dict(job='a', state=state)))
-            o.tick(self.lib, START.timestamp() + 60, {}, lambda *a: lambda: 'live')
-            self.assertEqual(offset(self.control()['end']), P, state)
+            (self.lib / 'r' / 'status.json').write_text(json.dumps(dict(job='a', state=state, planned_end=iso(P))))
+            o.tick(self.lib, START.timestamp() + P - 60, {}, lambda *a: lambda: 'live')
+            self.assertIn('end', self.control(), state)
             (self.lib / 'jobs' / 'a.control.json').unlink()
 
     def test_finished_recording_is_not_touched(self):
