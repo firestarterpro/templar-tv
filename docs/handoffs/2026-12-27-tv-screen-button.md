@@ -1,0 +1,42 @@
+# 2026-12-27 One dock button for the TV screen
+
+Last updated: 2026-12-27 12:36 PM Central
+
+Owner request: Sunshine should not run all the time, and one Monitor Dock button should start both Sunshine and Moonlight. Setup it builds on: [2026-12-25-tv-as-pc-screen-installed.md](2026-12-25-tv-as-pc-screen-installed.md).
+
+## What it does
+- **TV Screen** on the dock: the first click turns the TV screen on, the next click turns it off. Small messages in the corner say what is happening.
+- On: finds the Streamer over wireless adb, starts Sunshine, wakes the Streamer and opens Moonlight's Desktop stream through its own shortcut entry (`ShortcutTrampoline`).
+- Off: closes Moonlight, stops Sunshine and puts the screens back if any moved.
+- If the TV leaves by itself (Back on the remote, TV off), Sunshine stops about a minute later. The same happens when a start fails.
+- The Streamer's port is looked up on every click. If it can't be reached, a message says so and Sunshine is not started.
+
+## Parts
+| Part | Where |
+|---|---|
+| Source | `tools/tv-screen/` |
+| Installed app, its log | `C:\Templar Archives\Robotics Facility\TV Screen\` (`tv-screen.log`) |
+| Dock button | `dock.json`: an `apps` entry and a pin on screen 1. Copy from before: `dock.before-tv-button.json` in the same folder |
+| Sunshine service | Start type changed from automatic to on demand. The owner's account may start and stop this one service, so there is no admin prompt per click |
+
+Build and install (close a running TV Screen first):
+
+    dotnet publish tools/tv-screen/TvScreen.csproj -c Release -o "C:\Templar Archives\Robotics Facility\TV Screen"
+
+## Worth knowing
+- With only the laptop's own screen, Windows can keep the virtual screen on as a copy of the laptop's. The button switches that copy off before it starts, otherwise the TV would show the copy instead of an extra screen.
+- Whether the TV is connected is read from Sunshine's log, because of that copy.
+
+## Checked
+- 12:25 PM, laptop on its own screen: the first press had the TV on as a separate 1080p screen in 22 seconds. The second press closed Moonlight, stopped Sunshine and left only the laptop screen, in 15 seconds. No admin prompt. The copy of the laptop's screen was there before the test and was cleared.
+- Not checked: the same with the desk monitors attached, the message when the Streamer can't be reached, and the automatic stop after the TV leaves by itself.
+
+## Undo
+1. Unpin TV Screen from the dock (right-click), or put `dock.before-tv-button.json` back.
+2. In an administrator Windows PowerShell:
+
+        sc.exe config SunshineService start= auto
+        sc.exe sdset SunshineService 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)'
+        Start-Service SunshineService
+
+3. Recycle the installed folder.
