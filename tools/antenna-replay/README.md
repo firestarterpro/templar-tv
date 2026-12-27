@@ -85,3 +85,14 @@ The helper checks track order, stream-copies, checks duration and decodes each j
 `schedule.py` records every Mavericks game on antenna (NBC 5.1, ABC 8.1, KFAA 29.1) from 35 minutes before tip-off (the pregame show) for 225 minutes (`ANTENNA_GAME_MIN`). With `ANTENNA_FILE_GAMES=1` it also files finished games under Games, skipping any already linked there. The schedule comes from ESPN's public feed, refreshed every 3 hours, and only times, teams and channels are kept. A KFAA game that is also on ESPN, Prime, NBCSN or Peacock is listed as unconfirmed and skipped until `overrides.json` gives it a channel. `python3 schedule.py list` shows what will be recorded. `run` records through `record_channel.py` and needs its settings. It warns about channels that have no Guide picture or have not been tried on the real TV. Other settings are at the top of the file. A recording cut off by a reboot or a fault continues as the next part. Each game is published as a job in `jobs/` and recorded with `--job`, so an overtime extension applies. Parts made by a channel change are filed too, marked `continued`, since their channel is unknown.
 
 On the server use `antenna-scheduler.service`. It is not installed yet, and a full run on the real TV is unverified.
+### Commercials (commercials.py)
+
+Run after a recording finishes. It never cuts the recording.
+
+    python commercials.py "Recordings/<folder>/Replay.ts"
+
+To mark breaks while a game is still recording, start it beside the recorder. It reads key pictures only, updates the marks every minute, and does the full pass when the recording ends.
+
+    python commercials.py "Recordings/<folder>/Replay.ts" --follow
+
+It writes `marks/commercials-1.json`, `Replay.edl` and `Replay.commercials.srt` (also beside the linked copy under `ANTENNA_ARCHIVE`, which is how the TV gets them), and keeps one small copy of each distinct commercial with an air log in `Recordings/commercials/`. It needs only Python and FFmpeg. Tried on 2026-12-26 on two real recordings: every break was found, about 7 to 8 percent of program time was also marked, and telling single commercials apart is rougher than finding breaks. See the notes at the top of the file.
