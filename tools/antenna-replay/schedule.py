@@ -14,8 +14,8 @@ Settings (environment):
   ANTENNA_ARCHIVE     the Sports library folder; games go to Games/ inside it. Needed for filing.
   ANTENNA_LIBRARY     where the recorder writes its folders (same as capture.py).
   ANTENNA_STATE       folder for schedule.json, jobs.json and the optional overrides.json.
-  ANTENNA_EARLY_MIN   minutes to start before tip-off (5).
-  ANTENNA_GAME_MIN    length of a game recording, counted from the early start (210).
+  ANTENNA_EARLY_MIN   minutes to start before tip-off (35, the pregame show).
+  ANTENNA_GAME_MIN    length of a game recording, counted from the early start (225).
 
 A game marked unconfirmed is not recorded unless overrides.json gives it a channel.
 
@@ -24,7 +24,7 @@ overrides.json: {"skip": ["<game id>"], "channel": {"<game id>": "29.1"}}
 import datetime as dt, json, os, shlex, subprocess, sys, time, urllib.request
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from game_length import GAME_MINUTES
+from game_length import GAME_MINUTES, PREGAME_MINUTES
 
 ROOT = Path(__file__).resolve().parent
 FEED = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/dal/schedule'
@@ -34,7 +34,7 @@ CHANNELS = (('NBC', '5.1'), ('ABC', '8.1'), ('KFAA-TV', '29.1'))
 EXCLUSIVE = {'ESPN', 'Prime Video', 'NBCSN', 'Peacock'}
 STATE = Path(os.getenv('ANTENNA_STATE') or ROOT / 'schedule-state')
 LIBRARY = Path(os.getenv('ANTENNA_LIBRARY') or ROOT / 'Recordings')
-EARLY = dt.timedelta(minutes=int(os.getenv('ANTENNA_EARLY_MIN', '5')))
+EARLY = dt.timedelta(minutes=int(os.getenv('ANTENNA_EARLY_MIN') or PREGAME_MINUTES))
 LENGTH = dt.timedelta(minutes=GAME_MINUTES)
 CENTRAL = ZoneInfo('America/Chicago')
 REFRESH = dt.timedelta(hours=3)
