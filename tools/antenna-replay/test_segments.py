@@ -67,6 +67,15 @@ class Labels(unittest.TestCase):
         self.assertIn('Commercials', s.subtitles(marks))
         self.assertEqual(marks and max(m['end'] for m in marks), 20000)
 
+    def test_replays_are_labeled_during_play_only(self):
+        plays = game()
+        breaks, began = breaks_for(plays, 20), plays[0].at - T0 + 20
+        replays = [dict(start=began + 400, end=began + 410, confidence=0.9), dict(start=100, end=110, confidence=0.9)]
+        marks, trusted = s.place(s.labels(plays), plays, T0, breaks, replays=replays)
+        self.assertTrue(trusted)
+        self.assertEqual([m['start'] for m in marks if m['kind'] == 'replay'], [began + 400])
+        self.assertIn('Replay', s.subtitles(marks))
+
     def test_finds_the_broadcast_delay(self):
         for seed, delay in ((1, 37), (3, -5), (4, 140)):
             plays = game(seed)
@@ -120,7 +129,14 @@ class Labels(unittest.TestCase):
         marks = [dict(start=1, confidence=0.7, ads=[]), dict(start=2, confidence=0.7, ads=[4, 5]),
                  dict(start=3, confidence=0.9, ads=[])]
         self.assertEqual([b['start'] for b in s.real_breaks(dict(complete=True, marks=marks))], [2, 3])
-        self.assertEqual(len(s.real_breaks(dict(complete=False, marks=marks))), 3)
+        self.assertEqual([b['start'] for b in s.real_breaks(dict(complete=False, marks=marks))], [2, 3])
+
+    def test_timeout_ends_when_the_clock_ran_again(self):
+        # the next play is logged 20 seconds after the restart, with 20 seconds gone from the clock
+        plays = [s.Play(T0, 1, 'play', 'A 0, B 0', '', 500), s.Play(T0 + 10, 1, 'timeout', '', 'Timeout, Owls', 490),
+                 s.Play(T0 + 210, 1, 'play', 'A 2, B 0', '', 470)]
+        [stop] = [i for i in s.labels(plays) if i['kind'] == 'timeout']
+        self.assertEqual(stop['end'], T0 + 190)
 
     def test_files_and_shortest_caption_wins(self):
         with tempfile.TemporaryDirectory() as tmp:

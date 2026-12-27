@@ -1,7 +1,8 @@
 """Label the parts of a recorded NBA game: pregame, quarters, overtimes, breaks, halftime, timeouts,
-free throws, reviews, commercials and postgame, with the score at each stoppage.
+free throws, reviews, commercials, replays and postgame, with the score at each stoppage.
 
-    python segments.py "<video>"             one pass (run commercials.py on the video first)
+    python segments.py "<video>"             one pass (run commercials.py on the video first,
+                                             and replays.py for the replays)
     python segments.py "<video>" --follow    while it is still recording, beside commercials.py --follow
 
 Needs only Python. The video is never read or changed. Times of each stoppage come from ESPN's
@@ -13,14 +14,17 @@ behind real life by an unknown amount. Until enough of them match, every label i
 Scores are shown on purpose (the owner watches games already knowing results), so these files
 spoil the game for anyone else.
 
-Writes marks/segments-N.json (all labels) and <name>.segments.srt (the sure ones).
+Writes marks/segments-N.json (all labels) and <name>.segments.srt (the sure ones), then lets
+commercials.py move a skip that would land on a stats card to where play goes on.
 """
 import argparse, collections, datetime as dt, json, os, re, statistics, time, urllib.request
 from pathlib import Path
 
+import commercials
+
 API = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/'
-RESTART = 12   # estimate: the play after a stoppage is logged about this long after the ball is live
-VERSION = 'segments 3'
+RESTART = 12   # estimate, without a game clock: the next play is logged about this long after the ball is live
+VERSION = 'segments 5'
 GUESS_DELAY = 10          # estimate: seconds from a play to the same moment in the video
 DELAYS = range(-30, 181)  # searched when lining up
 LAG = 8                   # estimate: seconds from a timeout call until the score graphic goes
@@ -136,6 +140,14 @@ def find_event(title, start, fetch=get):
 
 # ---- labels, in clock time ----
 
+def restart(stop, after, least):
+    """When the ball was live again. The game clock tells how long it ran before the next logged play."""
+    if not after:
+        return stop.at + 60
+    ran = stop.left - after.left if None not in (stop.left, after.left) and stop.period == after.period else RESTART
+    return max(after.at - (ran if 0 <= ran <= 60 else RESTART), min(after.at, stop.at + least))
+
+
 def period_start(first):
     """The first logged play is often a shot well into the period; the game clock says how far."""
     length = 720 if first.period <= 4 else 300
@@ -188,12 +200,12 @@ def labels(plays, final=False):
                 add('freethrows', f'Free throws, {who}' if who else 'Free throws', start, end, 0.8, previous.score)
         elif play.kind == 'timeout':
             # a challenge, or a play logged in the same second, does not end it
-            after = next((p.at for p in plays[i + 1:] if p.at > play.at and p.kind != 'review'), play.at + 60)
-            add('timeout', play.detail or 'Timeout', play.at, min(max(after - RESTART, min(after, play.at + 30)), play.at + 300), 0.8, play.score)
+            after = next((p for p in plays[i + 1:] if p.at > play.at and p.kind != 'review'), None)
+            add('timeout', play.detail or 'Timeout', play.at, min(restart(play, after, 30), play.at + 300), 0.8, play.score)
         elif play.kind == 'review':            # logged near its start, never its end: runs to the next play
-            after = plays[j + 1].at if j + 1 < len(plays) else group[-1].at + 60
+            after = plays[j + 1] if j + 1 < len(plays) else None
             add('review', group[-1].detail or 'Official review', max(previous.at, play.at - 150),
-                min(max(after - RESTART, min(after, group[-1].at + 10)), group[-1].at + 300), 0.6, group[-1].score)
+                min(restart(group[-1], after, 10), group[-1].at + 300), 0.6, group[-1].score)
         i = j + 1
     return out
 
@@ -202,11 +214,8 @@ def labels(plays, final=False):
 
 def real_breaks(found):
     """Breaks worth trusting from a commercials file. The score graphic also goes away for replays,
-    huddles and studio talk, so once a full pass has looked for spots, a weak break needs two of them."""
-    marks = found.get('marks', [])
-    if not found.get('complete'):
-        return marks
-    return [b for b in marks if b.get('confidence', 0) >= 0.9 or len(b.get('ads', [])) >= 2]
+    huddles and studio talk, so a weak break needs two commercials in it."""
+    return [b for b in found.get('marks', []) if b.get('confidence', 0) >= 0.9 or len(b.get('ads', [])) >= 2]
 
 
 def anchors(plays):
@@ -228,7 +237,7 @@ def matches(times, starts, delay):
 def align(plays, began, breaks):
     """(delay_of(time), trusted). `began` is the real time of the video's first second."""
     times = [t - began for t in anchors(plays)]
-    starts = sorted(b['start'] for b in breaks if b.get('confidence', 0) >= 0.5)
+    starts = sorted(b.get('gone', b['start']) for b in breaks if b.get('confidence', 0) >= 0.5)
     scores = {d: len(matches(times, starts, d)) for d in DELAYS}
     top = max(scores.values(), default=0)
     if top < NEEDED or top < SHARE * len([t for t in times if starts and t <= starts[-1]]):
@@ -248,7 +257,7 @@ def align(plays, began, breaks):
     return delay_of, True
 
 
-def place(items, plays, began, breaks, length=None, gaps=0):
+def place(items, plays, began, breaks, length=None, gaps=0, replays=()):
     """Labels in seconds of the video, each with a confidence."""
     delay_of, trusted = align(plays, began, breaks)
     out = []
@@ -271,6 +280,11 @@ def place(items, plays, began, breaks, length=None, gaps=0):
         if b.get('confidence', 0) >= 0.5 and end - b['start'] >= 1:
             out.append(dict(kind='commercials', label='Commercials', start=round(b['start'], 1),
                             end=round(end, 1), confidence=b['confidence']))
+    periods = [x for x in out if x['kind'] in ('quarter', 'overtime')]
+    for x in replays:      # halftime and studio shows have highlights too: those are no replays of this game's play
+        middle = (x['start'] + x['end']) / 2
+        if not trusted or any(q['start'] - 5 <= middle <= q['end'] + 60 for q in periods):
+            out.append(dict(kind='replay', label='Replay', start=x['start'], end=x['end'], confidence=x.get('confidence', 0)))
     return sorted(out, key=lambda x: (x['start'], x['end'])), trusted
 
 
@@ -319,7 +333,7 @@ def clock(seconds):
 
 
 def subtitles(marks):
-    """One caption at a time: commercials first, else the shortest label in force (not the whole quarter)."""
+    """One caption at a time: commercials first, then replays, else the shortest label in force (not the whole quarter)."""
     sure = [m for m in marks if m['confidence'] >= 0.5]
     cuts = sorted({t for m in sure for t in (m['start'], m['end'])})
     spans = []
@@ -327,7 +341,7 @@ def subtitles(marks):
         on = [m for m in sure if m['start'] <= a and m['end'] >= b]
         if not on:
             continue
-        label = min(on, key=lambda m: (m['kind'] != 'commercials', m['end'] - m['start']))['label']
+        label = min(on, key=lambda m: (m['kind'] != 'commercials', m['kind'] != 'replay', m['end'] - m['start']))['label']
         if spans and spans[-1][2] == label and spans[-1][1] == a:
             spans[-1][1] = b
         else:
@@ -353,11 +367,13 @@ def published(video, folder):
 
 def run(video, plays, info, sidecar=None, final=False):
     breaks = real_breaks(read_json(video.parent / 'marks' / f"commercials-{info['part']}.json"))
-    marks, trusted = place(labels(plays, final), plays, info['began'], breaks, info['length'], info['gaps'])
+    replays = read_json(video.parent / 'marks' / f"replays-{info['part']}.json").get('marks', [])
+    marks, trusted = place(labels(plays, final), plays, info['began'], breaks, info['length'], info['gaps'], replays)
     out = video.parent / 'marks' / f"segments-{info['part']}.json"
     out.parent.mkdir(exist_ok=True)
     body = dict(version=1, source=video.name, tool=VERSION, complete=info['complete'], lined_up=trusted, marks=marks)
     replace_text(out, json.dumps(body, indent=2))
+    commercials.refresh(video, sidecar)     # a labeled timeout can move where a skip lands
     text = subtitles(marks)
     for name in [video] + published(video, sidecar):
         replace_text(name.with_name(name.stem + '.segments.srt'), text)
