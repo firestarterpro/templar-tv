@@ -133,6 +133,58 @@ class ScheduleTest(unittest.TestCase):
             schedule.file_games()
         publish.assert_not_called()
 
+    def test_reair_only_after_a_bad_live_recording(self):
+        tip = schedule.now() - dt.timedelta(hours=4)
+        game = schedule.parse(dict(events=[event('1', tip, ['KFAA-TV'])]))[0]
+        schedule.write('schedule.json', [game])
+        schedule.write('jobs.json', {'1': dict(parts=[], filed=[])})     # never recorded
+        later = schedule.now() + dt.timedelta(minutes=1)
+        with mock.patch.object(schedule.reair, 'choose', return_value=(later, later + dt.timedelta(hours=3), 'listing')):
+            schedule.plan_reairs()
+            schedule.plan_reairs()
+        [backup] = schedule.reairs()
+        self.assertEqual(backup['title'], 'Game Trail Blazers at Mavericks re-air')
+        with self.command('Timer ended'):
+            self.assertTrue(schedule.step())
+        self.assertIn('re-air', schedule.read('jobs.json', {})[backup['id']]['parts'][0])
+        import overtime, sports
+        self.assertIsNone(overtime.matchup(backup['title']))
+        folder = Path('2027-01-01 22-30-00 ' + backup['title'])
+        self.assertTrue(sports.game_key(folder).endswith('Mavericks-re-air'))
+
+    def test_good_live_recording_needs_no_reair(self):
+        tip = schedule.now() - dt.timedelta(hours=4)
+        schedule.write('schedule.json', schedule.parse(dict(events=[event('1', tip, ['KFAA-TV'])])))
+        folder = self.library / ((tip - dt.timedelta(minutes=30)).astimezone().strftime('%Y-%m-%d %H-%M-%S') + ' x')
+        folder.mkdir(parents=True)
+        status = dict(state='Timer ended', elapsed=3 * 3600, gaps=0)
+        (folder / 'status.json').write_text(json.dumps(status))
+        schedule.write('jobs.json', {'1': dict(parts=[folder.name], filed=[], complete=True)})
+        with mock.patch.object(schedule.reair, 'choose') as choose:
+            schedule.plan_reairs()
+        choose.assert_not_called()
+        (folder / 'status.json').write_text(json.dumps(dict(status, gaps=1)))
+        with mock.patch.object(schedule.reair, 'choose', return_value=None) as choose:
+            schedule.plan_reairs()
+        choose.assert_called_once()
+
+    def test_listing_and_choice(self):
+        row = '<tr><td><h5 class="x ott-channel-time">{}</h5>{}</td><h5 class="show__title"><a href="#">{}</a></h5><h6 class="show__meta">{}</h6></tr>'
+        live = 'Dallas Mavericks at Houston Rockets'
+        page = 'id="channel-schedule"<tr><th></th></tr>' + ''.join((
+            row.format('7:30 pm', '', 'NBA Basketball', live), row.format('10:00 pm', '', 'Mavericks Postgame', ''),
+            row.format('10:30 pm', '', 'NBA Basketball', live), row.format('01:00 am', '<i class="date-note">2027-01-02</i>', 'Other', ''))) + '</table>'
+        day = dt.date(2027, 1, 1)
+        rows = schedule.reair.parse_listing(page, day)
+        tip = dt.datetime(2027, 1, 1, 19, 30, tzinfo=schedule.CENTRAL)
+        with mock.patch.object(schedule.reair, 'fetch', side_effect=lambda d: rows if d == day else []):
+            [(start, end)] = schedule.reair.listed('Game Mavericks at Rockets', tip)
+        self.assertEqual((start.hour, start.minute, end - start), (22, 30, dt.timedelta(minutes=180)))
+        nothing = lambda title, tip: []
+        now = tip + dt.timedelta(hours=3)
+        self.assertEqual(schedule.reair.choose('t', tip, now, tip, now, nothing)[0], now)
+        self.assertIsNone(schedule.reair.choose('t', tip, tip, tip, now, nothing))
+
     def test_nothing_outside_the_window(self):
         later = schedule.now() + dt.timedelta(hours=2)
         schedule.write('schedule.json', schedule.parse(dict(events=[event('1', later, ['KFAA-TV'])])))

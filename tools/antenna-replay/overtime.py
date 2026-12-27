@@ -34,6 +34,10 @@ URL = 'https://site.api.espn.com/apis/site/v2/sports/{}/scoreboard?dates={}'
 
 
 def matchup(title):
+    """The two teams of a live game. None for anything else, a re-air included: the scoreboard
+    already calls that game final, so it must keep its own planned end."""
+    if 're-air' in title:
+        return None
     m = re.fullmatch(r'Game (.+?) at (.+?)(?: part \d+)?', title.strip())
     return (m[1], m[2]) if m else None
 
