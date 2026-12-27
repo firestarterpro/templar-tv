@@ -15,6 +15,7 @@ Settings (environment):
   ANTENNA_LIBRARY     where the recorder writes its folders (same as capture.py).
   ANTENNA_STATE       folder for schedule.json, jobs.json and the optional overrides.json.
   ANTENNA_EARLY_MIN   minutes to start before tip-off (35, the pregame show).
+  ANTENNA_FEED        another schedule address, such as a file:// made up for a rehearsal.
   ANTENNA_GAME_MIN    length of a game recording, counted from the early start (225).
 
 A game marked unconfirmed is not recorded unless overrides.json gives it a channel.
@@ -27,7 +28,7 @@ from zoneinfo import ZoneInfo
 from game_length import GAME_MINUTES, PREGAME_MINUTES
 
 ROOT = Path(__file__).resolve().parent
-FEED = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/dal/schedule'
+FEED = os.getenv('ANTENNA_FEED') or 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/dal/schedule'
 # Dallas over-the-air channels. A national broadcaster wins over the local one.
 CHANNELS = (('NBC', '5.1'), ('ABC', '8.8'), ('KFAA-TV', '29.1'))
 # A KFAA game also listed on one of these is often exclusive to it, so KFAA is not confirmed.
