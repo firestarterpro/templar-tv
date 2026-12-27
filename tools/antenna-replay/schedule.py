@@ -131,7 +131,7 @@ def games():
 def window(game):
     start = dt.datetime.fromisoformat(game['start'])
     if game.get('reair'):
-        return start - dt.timedelta(minutes=2), dt.datetime.fromisoformat(game['end'])
+        return start - dt.timedelta(minutes=20), dt.datetime.fromisoformat(game['end'])
     return start - EARLY, start - EARLY + LENGTH
 
 

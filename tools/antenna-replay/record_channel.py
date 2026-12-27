@@ -2,6 +2,7 @@
 
 python record_channel.py --channel 29.1 --minutes 180 --title "Game Away at Home"
 python record_channel.py --learn 5.1     save the picture of the channel now highlighted in the Guide
+python record_channel.py --map           save the order of the whole Guide, so that channels are found fast
 
 --channel defaults to ANTENNA_PLANNED_CHANNEL. The other settings are those of capture.py, plus
 ANTENNA_TILES (folder with the learned pictures, default: tiles beside this file).
@@ -18,7 +19,7 @@ OK, ERROR, USAGE, NO_TV, IN_USE, NO_TUNE, BUSY, EARLY, EMPTY = range(9)
 TILES = Path(os.getenv('ANTENNA_TILES') or Path(__file__).resolve().parent / 'tiles')
 QUIET = 20 * 60          # seconds without a button press before the TV counts as free
 BOX = (104, 252, 552, 700)   # the highlighted channel's tile on the TV's 1920x1080 Guide
-GUIDE, SELECT, UP, DOWN, WAKE = 172, 23, 19, 20, 224
+GUIDE, SELECT, UP, DOWN, WAKE, HOME = 172, 23, 19, 20, 224, 3
 LIVE = 'com.amazon.tv.livetv'
 HOMES = ('com.amazon.tv.launcher', 'com.amazon.firehomestarter')     # besides the one the TV names itself
 
@@ -133,15 +134,8 @@ def playing():
     return found
 
 
-def on_antenna():
-    """Whether the TV is writing antenna video right now. Live TV in front is not proof: it may show an HDMI input."""
-    now, _, lines = recorder.remote(f"date +%s; logcat -d -v epoch -t 200 {capture.LOG_TAG}:I '*:S'").partition('\n')
-    times = [float(m[1]) for line in lines.splitlines() if 'new fragment' in line and (m := re.match(r'\s*(\d+\.\d+)', line))]
-    return bool(times) and -5 < float(now) - times[-1] < 20
-
-
 def in_use(game=False):
-    """A reason to leave the TV alone, or None. A TV left alone on a screensaver is free, and for a game so is one left on Home."""
+    """A reason to leave the TV alone, or None. An HDMI input has a package of its own, so it is never taken. A TV left alone on a screensaver is free, and for a game so is one left on Home."""
     t = recorder.remote("dumpsys power | grep -E 'mWakefulness=|mLastUserActivityTime='; dumpsys window | grep mCurrentFocus")
     saver = 'mWakefulness=Dreaming' in t
     if 'mWakefulness=Awake' not in t and not saver:
@@ -163,15 +157,14 @@ def in_use(game=False):
         if quiet < QUIET:
             return f'{away}, last button {quiet / 60:.0f} minutes ago'
         return None
-    if not on_antenna():
-        return 'Live TV is in front without antenna video: another input such as HDMI, or no signal'
     if quiet < QUIET and time.time() - quiet > ours() + 20:
         return f'someone pressed a button {quiet / 60:.0f} minutes ago'
 
 
-def key(n, wait):
+def key(n, wait, times=1):
+    """Press a button. Each command takes the TV about 2 seconds, so presses of one button go in one command."""
     ours(True)
-    recorder.remote(f'input keyevent {n}')
+    recorder.remote('input keyevent' + f' {n}' * times)
     ours(True)
     time.sleep(wait)
 
@@ -199,8 +192,63 @@ def same(a, b, strip=12):
         for i in range(0, len(a), size))
 
 
+def order():
+    """The pictures of all Guide rows from top to bottom, as saved by --map."""
+    return [p.read_bytes() for p in sorted((TILES / 'guide').glob('*.gray'))]
+
+
+def jump(picture):
+    """Go straight to the channel with the saved order. True when it is highlighted."""
+    rows = order()
+    there = next((i for i, r in enumerate(rows) if same(r, picture)), None)
+    for turn in range(5):       # the Guide can drop presses, so look where it is and correct
+        now = tile()
+        if same(now, picture):
+            return True
+        here = next((i for i, r in enumerate(rows) if same(r, now)), None)
+        if here is None or there is None:
+            return False
+        n = there - here
+        if turn < 2 and abs(n) > len(rows) / 2:
+            n -= len(rows) if n > 0 else -len(rows)     # shorter around the end
+        key(DOWN if n > 0 else UP, 2, min(abs(n), 20))
+    return False
+
+
+def map_guide(most=150):
+    """Save every row's picture, starting at the highlighted one, until the first two come round again."""
+    seen = [tile()]
+    while len(seen) < most:
+        key(DOWN, 1.5)
+        seen.append(tile())
+        if len(seen) > 4 and same(seen[-2], seen[0]) and same(seen[-1], seen[1]):
+            break
+    else:
+        raise Stop(NO_TUNE, 'the Guide did not come round')
+    folder = TILES / 'guide'
+    folder.mkdir(parents=True, exist_ok=True)
+    for i, picture in enumerate(seen[:-2]):
+        (folder / f'{i:03}.gray').write_bytes(picture)
+    for old in sorted(folder.glob('*.gray'))[len(seen) - 2:]:
+        old.unlink()
+    return len(seen) - 2
+
+
+def open_live():
+    """Bring Live TV to the front with the remote's buttons. The TV refuses to have it started any other way."""
+    if 'mWakefulness=Awake' not in recorder.remote('dumpsys power | grep mWakefulness='):
+        key(WAKE, 8)
+    for buttons in ((), (GUIDE,), (GUIDE,), (HOME, GUIDE)):
+        for b in buttons:
+            key(b, 5)
+        if LIVE in focus():
+            return
+    raise Stop(NO_TUNE, 'the Guide button did not open Live TV')
+
+
 def highlight(picture, rows=80):
-    """Open the Guide and move to the channel. True only when its picture is recognised.
+    """Open the Guide and move to the channel. Truthy only when its picture is recognised,
+    'tuned' when the Guide opened on it.
 
     The Guide opens on the channel that is tuned, and the list wraps around at both ends.
     Favourites sit together, so look close by first."""
@@ -212,8 +260,11 @@ def highlight(picture, rows=80):
     for _ in range(3):      # a busy TV can take several seconds to draw the Guide
         now = tile()
         if same(now, picture):
-            return True
-        time.sleep(2)
+            return 'tuned'
+        time.sleep(1)
+    if jump(picture):
+        return True
+    now = tile()
     for step, most in ((UP, 12), (DOWN, rows), (UP, rows)):
         repeats = 0
         for _ in range(most):
@@ -233,12 +284,10 @@ def tune(channel):
         picture = (TILES / f'{channel}.gray').read_bytes()
     except OSError:
         raise Stop(NO_TUNE, f'no picture of channel {channel} yet, use --learn')
-    if 'mWakefulness=Awake' not in recorder.remote('dumpsys power | grep mWakefulness='):
-        key(WAKE, 8)
-    if LIVE not in focus():
-        recorder.remote(f'am start -n {LIVE}/{LIVE}.TvChannelsPlayerActivity')
-        time.sleep(8)
-    if highlight(picture):
+    open_live()
+    if found := highlight(picture):
+        if found != 'tuned':
+            return
         # Leave the channel first, so that choosing it starts a fresh buffer.
         key(DOWN, 2)
         if same(tile(), picture):       # last in the list
@@ -291,18 +340,27 @@ def main():
     p.add_argument('--title')
     p.add_argument('--job', help='id of the job whose control file may move the end or stop it')
     p.add_argument('--learn', metavar='CHANNEL')
+    p.add_argument('--map', action='store_true')
     a = p.parse_args()
     number = a.learn or a.channel or ''
-    if not re.fullmatch(r'\d{1,2}\.\d{1,2}', number):
+    if not a.map and not re.fullmatch(r'\d{1,2}\.\d{1,2}', number):
         p.error('Give a channel such as 29.1')
     if a.job and not re.fullmatch(r'[\w.-]+', a.job):
         p.error('Give a plain job id')
-    if not a.learn and (not a.title or not a.minutes or not 1 <= a.minutes <= 480):
+    if not a.learn and not a.map and (not a.title or not a.minutes or not 1 <= a.minutes <= 480):
         p.error('Give a title and 1 to 480 minutes')
     stop = threading.Event()
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, lambda *_: stop.set())
     try:
+        if a.map:
+            reach()
+            if why := in_use():
+                raise Stop(IN_USE, why)
+            open_live()
+            key(GUIDE, 5)
+            say('rows saved:', map_guide())
+            return OK
         if a.learn:
             reach()
             if 'GuideActivity' not in focus() or not (now := tile()):

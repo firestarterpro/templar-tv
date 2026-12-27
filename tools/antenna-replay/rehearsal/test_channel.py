@@ -19,34 +19,31 @@ if len(sys.argv) > 1:
         if 'ro.serialno' in cmd:
             return 'SIM'
         if cmd.startswith('input keyevent'):
-            k = int(cmd.split()[-1])
+            k, *more = map(int, cmd.split()[2:])
+            for again in more:
+                assert again == k
+                remote(f'input keyevent {k}')
             tv['log'].append(k)
             if k == rc.GUIDE:
-                tv.update(guide=True, at=rows.index(tv['tuned']))
+                tv.update(guide=True, live=True, at=rows.index(tv['tuned']))
             elif k == rc.UP:
-                tv['at'] = max(0, tv['at'] - 1)
+                tv['at'] = (tv['at'] - 1) % len(rows)      # the real Guide wraps too
             elif k == rc.DOWN:
-                tv['at'] = min(len(rows) - 1, tv['at'] + 1)
+                tv['at'] = (tv['at'] + 1) % len(rows)
             elif k == rc.SELECT:
                 tv.update(tuned=rows[tv['at']], guide=False)
             return ''
         if cmd.startswith('dumpsys media_session'):
             return ('  Session x\n    package=com.netflix\n    state=PlaybackState {state=3, position=5}\n' if 'plays' in case else
                     '  Session x\n    package=com.netflix\n    state=PlaybackState {state=2, position=5}\n')
-        if 'logcat' in cmd:
-            assert cmd.startswith('date')
-            age = 900 if 'hdmi' in case else 2
-            return f'1000000\n--------- beginning of main\n  {1000000 - age}.123  10  10 I AM_DEBUG: new fragment 0x1[time:1 start:1 end:2]'
         if cmd.startswith('cmd package'):
             return 'priority=0\ncom.other.home/.Main'
-        if cmd.startswith('am start'):
-            tv['live'] = True
-            return ''
+        assert not cmd.startswith('am start'), 'the TV refuses this'
         out = 'mWakefulness=%s\nmLastUserActivityTime=5 (%d ms ago)\n' % (
             'Dreaming' if 'saver' in case else 'Awake', 60_000 if case == 'in_use' or 'fresh' in case else 9_000_000)
         app = ('com.amazon.tv.livetv' if tv.get('live') else 'com.netflix' if 'netflix' in case else
-               'com.other.home' if 'home' in case else 'com.amazon.tv.livetv')
-        return out + 'mCurrentFocus=' + app + ('/GuideActivity' if tv['guide'] else '/Player')
+               'com.other.home' if 'home' in case else 'com.amazon.tv.inputpreference.service' if 'hdmi' in case else 'com.amazon.tv.livetv')
+        return out + 'mCurrentFocus=Window{1 u0 ' + app + ('/GuideActivity' if tv['guide'] else '/Player')
 
     def record(title, seconds, stop, report, join, key, planned_channel, job):
         assert tv['guide'] and rows[tv['at']] == planned_channel, 'wrong row highlighted'
@@ -69,6 +66,12 @@ if len(sys.argv) > 1:
     rc.tile = lambda: look(rows[tv['at']]) if tv['guide'] else b''
     for c in rows[:4 if case == 'no_picture' else 5]:
         (rc.TILES / f'{c}.gray').write_bytes(look(c))
+    if case in ('map', 'stale_map'):
+        (rc.TILES / 'guide').mkdir()
+        for n, c in enumerate(rows if case == 'map' else rows[::-1]):
+            (rc.TILES / f'guide/{n:03}.gray').write_bytes(look(c))
+    if case == 'on_channel':
+        tv['tuned'] = '29.1'
     if case == 'running':
         (lib / 'other').mkdir()
         (lib / 'other/status.json').write_text('{"state": "Recording"}')
@@ -86,13 +89,15 @@ if len(sys.argv) > 1:
         assert 'com.netflix' in json.loads((lib / 'jobs/j-1.waiting').read_text())['reason']
     if case == 'game_home':
         assert not (lib / 'jobs/j-1.waiting').exists()
+    if case == 'map':
+        assert tv['log'] == [172, 19, 19, 23], tv['log']      # around the end in one go
     if case == 'job':
         j = json.loads((lib / 'jobs/j-1.json').read_text())
         length = rc.dt.datetime.fromisoformat(j['end']) - rc.dt.datetime.fromisoformat(j['start'])
         assert (j['id'], j['title'], j['channel'], length.seconds) == ('j-1', 'Test', '29.1', 300), j
     sys.exit(code)
 
-WANT = dict(ok=0, job=0, from_env=0, up_or_down=0, second_try=0, bad_args=2, no_tv=3, in_use=4, netflix=4, home=4, hdmi=4, game_hdmi=4, saver=0, game_home=0, game_home_fresh=4, game_home_plays=4,
+WANT = dict(ok=0, map=0, stale_map=0, on_channel=0, job=0, from_env=0, up_or_down=0, second_try=0, bad_args=2, no_tv=3, in_use=4, netflix=4, home=4, hdmi=4, game_hdmi=4, saver=0, game_home=0, game_home_fresh=4, game_home_plays=4,
             game_netflix=4, game_netflix_plays=4, game_saver_netflix=0, game_saver_fresh=4, game_saver_plays=4, no_picture=5, locked=6, running=6, early=7, empty=8)
 failed = 0
 for case, code in WANT.items():
