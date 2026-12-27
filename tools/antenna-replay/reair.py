@@ -4,7 +4,7 @@ The re-air times come from OnTVTonight's public KFAA 29 listing (unofficial, abo
 time). If it cannot be read or lists no re-air, the backup starts right after the live recording ends.
 schedule.py decides when to call this and records the result like any other job.
 """
-import datetime as dt, gzip, html, re, urllib.request
+import datetime as dt, html, re, time, urllib.request, zlib
 from zoneinfo import ZoneInfo
 
 LISTING = 'https://www.ontvtonight.com/guide/listings/channel/69034009/kfaa-tv-hdtv.html?dt={}'
@@ -12,6 +12,7 @@ CENTRAL = ZoneInfo('America/Chicago')
 SPARE = dt.timedelta(minutes=30)          # a late postgame show pushes the re-air back
 SHORTEST, LONGEST = dt.timedelta(minutes=150), dt.timedelta(minutes=240)
 UNLISTED = dt.timedelta(minutes=180)      # length of a backup that starts right after the live job
+BIGGEST, PATIENCE = 5_000_000, 60         # bytes and seconds one listing page may take
 ENOUGH = dt.timedelta(minutes=130)        # game time a recording must hold, counted from tip-off
 
 
@@ -20,13 +21,13 @@ def parse_listing(page, day):
     body = page.split('id="channel-schedule"')[1].split('</table>')[0]
     rows = []
     for row in body.split('<tr>')[1:]:
-        time = re.search(r'ott-channel-time">\s*([^<]+?)\s*<', row)
+        shown = re.search(r'ott-channel-time">\s*([^<]+?)\s*<', row)
         title = re.search(r'show__title">\s*<a [^>]*>\s*([^<]+?)\s*<', row)
-        if not time or not title:
+        if not shown or not title:
             continue
         other = re.search(r'date-note">\s*([0-9-]+)', row)      # only on rows of another date
         date = dt.date.fromisoformat(other[1]) if other else day
-        clock = dt.datetime.strptime(time[1].upper(), '%I:%M %p').time()
+        clock = dt.datetime.strptime(shown[1].upper(), '%I:%M %p').time()
         meta = re.search(r'show__meta">\s*([^<]+?)\s*<', row)
         game = html.unescape(meta[1]) if meta and title[1] == 'NBA Basketball' else None
         rows.append((dt.datetime.combine(date, clock, CENTRAL), game))
@@ -36,9 +37,13 @@ def parse_listing(page, day):
 def fetch(day):
     request = urllib.request.Request(LISTING.format(day), headers={'User-Agent': 'antenna-scheduler'})
     with urllib.request.urlopen(request, timeout=30) as response:
-        data = response.read()
+        data, since = b'', time.monotonic()
+        while block := response.read1(65536):
+            data += block
+            if len(data) > BIGGEST or time.monotonic() - since > PATIENCE:
+                raise ValueError('listing too big or too slow')
     if data[:2] == b'\x1f\x8b':       # this site compresses even when not asked to
-        data = gzip.decompress(data)
+        data = zlib.decompressobj(31).decompress(data, BIGGEST)
     return parse_listing(data.decode('utf-8', 'replace'), day)
 
 

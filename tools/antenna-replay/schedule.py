@@ -16,6 +16,7 @@ Settings (environment):
   ANTENNA_STATE       folder for schedule.json, jobs.json and the optional overrides.json.
   ANTENNA_EARLY_MIN   minutes to start before tip-off (35, the pregame show).
   ANTENNA_FEED        another schedule address, such as a file:// made up for a rehearsal.
+  ANTENNA_SKIP_IN_USE 1 to give up when the TV is in use, instead of trying again until it is free.
   ANTENNA_GAME_MIN    length of a game recording, counted from the early start (225).
 
 A KFAA game whose recording failed, never started or has real gaps gets a backup from a re-air
@@ -197,6 +198,18 @@ def busy():
     return False
 
 
+def publish_job(game, title, end):
+    """Write jobs/<id>.json before touching the TV, so watch.py can tell when nothing gets recorded."""
+    path = LIBRARY / 'jobs' / f'{job_id(game)}.json'
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(dict(id=job_id(game), title=title, channel=game['channel'], start=window(game)[0].isoformat(),
+                                   end=end.isoformat(), requested_by='schedule'), indent=2), encoding='utf-8')
+    tmp.replace(path)
+
+
 def attempt(game, job, end):
     """Run the recorder once for whatever is left of the game. The one place that calls it."""
     minutes = max(1, int((end - now()).total_seconds() // 60))
@@ -208,6 +221,7 @@ def attempt(game, job, end):
     # An argument list, never a shell string.
     command = [a.format(channel=game['channel'], minutes=min(minutes, 480), title=title, job=job_id(game))
                for a in template]
+    publish_job(game, title, end)
     before = folders()
     job['running'] = dict(title=title, before=sorted(f.name for f in before))
     save_job(game, job)
@@ -219,6 +233,8 @@ def attempt(game, job, end):
     # Stopped by user counts as done, so a deliberate stop is never restarted.
     job['complete'] = bool(job['parts']) and (code == 0 or last.startswith('Stopped by user'))
     job['last_exit'] = code
+    if code == 4 and os.getenv('ANTENNA_SKIP_IN_USE') == '1':
+        job['complete'] = True      # watch.py reports that nothing is being recorded
     if not job['complete']:
         job['retry_after'] = (now() + dt.timedelta(seconds=300 if code in SLOW_RETRY else 60)).isoformat()
     save_job(game, job)
@@ -330,9 +346,9 @@ def plan_reairs():
         if reair.good(found, measured, status_of):
             continue
         after = measured if backups else tip
-        # Look the listing up again at most every half hour.
+        # Look the listing up again at most every two hours.
         looked = read('looked.json', {})
-        if game['id'] in looked and now() - dt.datetime.fromisoformat(looked[game['id']]) < dt.timedelta(minutes=30):
+        if game['id'] in looked and now() - dt.datetime.fromisoformat(looked[game['id']]) < dt.timedelta(hours=2):
             continue
         looked[game['id']] = now().isoformat()
         write('looked.json', looked)

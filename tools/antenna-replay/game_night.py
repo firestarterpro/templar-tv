@@ -12,7 +12,8 @@ When it has ended: snippets.py once, and segments.py once the commercials are ma
 A helper that fails is started again at most twice. Results are in <recording>/helpers/<name>.json.
 
 Settings (environment), besides those of the programs it starts:
-  ANTENNA_PUBLISH   1 to show games in the Sports library (ANTENNA_ARCHIVE). Anything else turns it off.
+  ANTENNA_PUBLISH   1 to show games in the Sports library (ANTENNA_ARCHIVE). Anything else turns it off,
+                    except all, which also publishes and labels what is not a game (for rehearsals).
   ANTENNA_DROP_RAW  list (default): only log what would go. on: remove. off: do not look.
 """
 import json, os, re, signal, subprocess as sp, sys, time
@@ -97,8 +98,9 @@ def wanted(folder, status, running):
     parts = sorted((p.stem[len('Replay-'):] for p in folder.glob('Replay*.ts') if re.fullmatch(r'Replay(-\d+)?\.ts', p.name)),
                    key=lambda n: int(n or 1))
     each = lambda kind: [kind + (f'-{n}' if n else '') for n in parts]
-    game = status.get('title', '').startswith('Game ')
-    names = (['publish'] if game and parts and os.getenv('ANTENNA_PUBLISH') == '1' else []) + each('marks')
+    publish = os.getenv('ANTENNA_PUBLISH')
+    game = status.get('title', '').startswith('Game ') or publish == 'all'
+    names = (['publish'] if game and parts and publish in ('1', 'all') else []) + each('marks')
     if not running:
         if (folder / 'channels.jsonl').exists():
             names.append('snippets')
