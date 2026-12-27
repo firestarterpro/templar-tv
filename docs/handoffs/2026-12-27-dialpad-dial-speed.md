@@ -23,4 +23,7 @@ click goes. This replaces the dial and "Button 1, hold" rows in `2026-12-26-mx-d
 
 To tune: the constants at the bottom of `DialSpin` in `player/Dialpad.kt`. `TOP_PART` is the size of the biggest step.
 
-State: built and unit tested. Install: see the end of this file.
+State: merged (PR 53) and installed on the Streamer 2026-12-27 02:52 CST. It opens without a crash; the dial was not yet tried by hand.
+Installed: `Templar-TV-combine\rollback\templar-dial-speed-2026-12-27.apk` (SHA-256 starts A12D831B).
+Rollback: `Templar-TV-combine\rollback\templar-installed-before-dial-speed-2026-12-27.apk`, with `adb install -r`.
+Build with JDK 17 at `C:\Program Files\Microsoft\jdk-17.0.21.103-hotspot`.
