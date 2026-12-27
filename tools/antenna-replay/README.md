@@ -35,9 +35,9 @@ Use this one for long recordings. It uses the same settings and output files, an
 
 - It applies to jobs titled like "Game Jazz at Pacers" that are 2 hours or longer.
 - While the game is on or has not started, the end keeps moving forward, at most 3 hours past the first planned end.
-- Once ESPN's public scoreboard says the game is final, the job records 45 more minutes for the postgame show and is then stopped, even if that is earlier than planned.
+- Once ESPN's public scoreboard says the game is final, the job records at least 38 more minutes for the postgame show, runs on to the next quarter hour plus 2 minutes, and is then stopped, even if that is earlier than planned.
 - It never runs into the next job, and a job changed by anyone else is left alone. The feed is unofficial; if it cannot be read, nothing is stopped early and the recording gets up to 45 extra minutes.
-- Pregame: the scheduler starts 35 minutes before tip-off. All three lengths are in `game_length.py` and are estimates, not the station's listings.
+- Pregame: the scheduler starts 35 minutes before tip-off. All three lengths are in `game_length.py`. They are estimates, not the station's listings; the 38 comes from one game.
 
 Checks: `python -m unittest test_overtime`. Not yet run beside a real recording.
 

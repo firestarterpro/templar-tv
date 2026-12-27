@@ -5,7 +5,7 @@ from pathlib import Path
 import overtime as o
 
 START = dt.datetime.fromisoformat('2027-01-04T19:00:00-06:00')
-P, POST = o.PLANNED, o.POSTGAME
+P = o.PLANNED
 
 
 def iso(seconds):
@@ -46,11 +46,17 @@ class Jobs(unittest.TestCase):
 
     def ends_after(self, final, states=None):
         end = self.run_job(states or (lambda t: 'over' if t >= final else 'live'))
-        self.assertTrue(final + POST <= end <= final + POST + o.TICK, end)
+        stop = o.postgame_end(START.timestamp() + final) - START.timestamp()
+        self.assertTrue(stop <= end <= stop + o.TICK, (end, stop))
 
     def test_short_game_stops_early_after_the_postgame_show(self):
         self.ends_after(7500)
-        self.assertLess(7500 + POST, P)
+        self.assertLess(7500 + o.POSTGAME + o.QUARTER + o.SPILL, P)
+
+    def test_stops_just_after_a_quarter_hour(self):
+        at = lambda clock: dt.datetime.fromisoformat(f'2026-12-26T{clock}-06:00').timestamp()
+        self.assertEqual(o.postgame_end(at('21:35:38')), at('22:17:00'))  # the measured night
+        self.assertEqual(o.postgame_end(at('21:44:00')), at('22:32:00'))
 
     def test_long_game_keeps_its_whole_postgame_show(self):
         self.ends_after(P + 1800)
