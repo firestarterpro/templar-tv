@@ -27,6 +27,20 @@ Use this one for long recordings. It uses the same settings and output files, an
 - stall.log and tv.log record what the TV was doing. The settings are listed at the top of capture.py.
 - 2026-12-26, real TV: a first version that waited for names stopped at 46 of 80 minutes. The current method recorded 80 of 80 minutes across two file changes with no hang. Hang recovery is only rehearsed with injected hangs. When the TV drive fills (80% of its free space, 102 minutes in one test) the TV loops over the same files. Following that loop is rehearsed with imitation files over almost three loops, byte for byte, on Windows and Linux (rehearsal/rehearse.py). On real TV it first followed the loop on 2026-12-26 for 28 minutes, until the PC went down. About two minutes of old footage were mixed in at the start because it read 1 MiB behind the TV; at 32 MiB behind none was seen after that. A full game length is not yet verified.
 
+#### Ending a game recording
+
+`overtime.py` runs beside the recorder and uses the job files in [INTERFACES.md](INTERFACES.md):
+
+    python overtime.py <library folder>
+
+- It applies to jobs titled like "Game Jazz at Pacers" that are 2 hours or longer.
+- While the game is on or has not started, the end keeps moving forward, at most 3 hours past the first planned end.
+- Once ESPN's public scoreboard says the game is final, the job records 45 more minutes for the postgame show and is then stopped, even if that is earlier than planned.
+- It never runs into the next job, and a job changed by anyone else is left alone. The feed is unofficial; if it cannot be read, nothing is stopped early and the recording gets up to 45 extra minutes.
+- Pregame: the scheduler starts 35 minutes before tip-off. All three lengths are in `game_length.py` and are estimates, not the station's listings.
+
+Checks: `python -m unittest test_overtime`. Not yet run beside a real recording.
+
 To copy a finished replay, pass its actual path to the following command.
 
     python server_save.py "Recordings/<folder>/Replay.ts"
