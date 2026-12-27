@@ -27,10 +27,22 @@ Two halftime breaks with a team spot between them are one mark, so 20 marks cove
 
 Live marking (`--follow`) was simulated from key pictures on the same game. It found 20 of 21 breaks, and skips during play landed within 5 s before the live picture. The full pass after the recording fixes the rest.
 
-Older recordings, compared with the previous version: the ABC Christmas game keeps its breaks, with later landings during play. Five short test recordings: one break that was missed is now found, marks that ran over a show's opening and closing are shorter, one break starts about 40 s later than before, and one cut off by the end of its recording is now only listed as unsure.
+Ad seconds marked, and other seconds marked with them ("extra"), on the two recordings the previous version (PR 49) was tuned on and on this game:
+
+| | PR 49 | Now |
+| --- | --- | --- |
+| KFAA test, 1475 s of ads | 1395, extra 159 | 1421, extra 164 |
+| ABC Christmas game part 1, 1235 s | 1045, extra 61 | 1108, extra 35 |
+| Suns at Mavericks, 2882 s | 2036, extra 837 | 2834, extra 549 |
+
+- Both versions were scored the same way here. The PR 49 figures are lower than the ones first reported for it (1441 with 257 extra, 1187 with 94 extra), and the reason is not known.
+- The KFAA video was deleted on 2026-12-26. Its scores come from leftover data: one key picture a second and sound levels. The same stand-in for the Christmas game finds far less than the real scan, so treat the KFAA row as a comparison only.
+- Most of the extra on Suns at Mavericks is meant: it is the promos and bench shots before play.
+- The first version of this change lost breaks in both: commercials that air several times looked like studio talk, and an ordinary show was treated like a game.
 
 ## Still wrong
 - Three marks outside play: one lands about 15 s early in the last ad, one starts 32 s late, one runs 30 s over highlights.
-- One break of the ABC game (1:26:30) is still only listed as unsure. That file was joined from parts with broken timestamps, and no pauses are heard after 1:18.
-- The earlier KFAA tuning recording was not found on the PC, so its score (1441 of 1475 ad seconds) could not be repeated.
+- `MOMENTS` (5) has little room: at 4 two KFAA breaks are lost, at 6 a studio segment at halftime is marked. Check it on the next games.
+- One break of the joined Christmas game file (1:26:30) is still only listed as unsure. That file has broken timestamps, and no pauses are heard after 1:18.
+- In shows, a minute-long commercial without a pause can hide where a break ends, so a mark can run up to about 45 s into the show.
 - A recording with no steady on-screen graphic still gets no trusted marks.

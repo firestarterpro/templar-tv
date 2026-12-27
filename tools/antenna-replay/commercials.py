@@ -19,7 +19,8 @@ seconds apart, again and again. Runs of those are looked for wherever the graphi
 sits on screen (the score, in a game) is gone. Studio talk and highlights are told apart by their
 pictures. The mark starts at the first commercial. During a game it ends about 3 seconds before
 the live picture is back with the score, past any sponsor reels, promos and bench shots, because
-that is where a viewer wants to land. Elsewhere it ends with the last commercial. A stretch
+that is where a viewer wants to land. Elsewhere, and in recordings not titled "Game ...", it ends with
+the last commercial, as other shows go on long before their logo is back. A stretch
 without such a run is listed with low confidence and not offered for skipping.
 """
 import argparse, bisect, collections, datetime as dt, json, os, re, sqlite3, subprocess as sp, sys, tempfile, time
@@ -45,9 +46,12 @@ SHORTEST_CHAIN = 44         # seconds of back-to-back commercials that make a br
 SHORTEST_ALONE = 55         # and outside one, where nothing else confirms it
 IN_GAME = 60                # the graphic showing this shortly before a break means the game was on
 LONGEST_BREAK = 420         # with the graphic away longer than this, it is halftime, not one break
+MOMENTS = 5                 # a picture seen at more moments than this belongs to the program
 BUSY = 2.9                  # picture changes a second; commercials stayed under 2.6
 BUMPER = 10                 # seconds of station or network name between commercials
-SHORT_TAIL = 75             # after halftime's last commercial, the live picture is due within this
+STUDIO_TAIL = 45            # outside play a skip runs on to the program's graphic only when it is this near
+LATE_START = 75             # seconds of commercials that may come before the first one recognised
+SHORT_TAIL = 75             # the most a labeled timeout may move a skip
 MATCH_BITS = 10             # average differing bits (of 64) for two frames to be the same picture
 
 
@@ -303,7 +307,8 @@ def program_check(hashes):
         if i not in seen:
             value = pictures[i]
             near = {j for key in quarters(value) for j in where[key] if abs(j - i) > 20} if value is not None else ()
-            seen[i] = sum(bin(pictures[j] ^ value).count('1') <= 8 for j in near) > 10
+            # counted by moment, as a commercial can air a few times too
+            seen[i] = len({j // 15 for j in near if bin(pictures[j] ^ value).count('1') <= 8}) > MOMENTS
         return seen[i]
 
     def is_program(a, b):
@@ -341,7 +346,7 @@ def spot_chains(marks, is_program=lambda a, b: False, lengths=SPOTS + SEVERAL):
 
 
 def mostly_single(chain):
-    return sum(b - a for a, b in chain if b - a < 40) >= 0.6 * sum(b - a for a, b in chain)
+    return sum(b - a for a, b in chain if b - a < 40) >= 0.5 * sum(b - a for a, b in chain)
 
 
 def tighter(marks, chain, is_program):
@@ -361,11 +366,13 @@ def bridged(chains):
     return out
 
 
-def find_breaks(shown, marks, hashes=()):
+def find_breaks(shown, marks, hashes=(), play=True):
     """[{start, end, confidence, spots, gone}], from runs of commercial-length spots and the graphic.
 
     A break starts at its first commercial. During a game it ends where the live picture comes back,
     not at the last commercial: sponsor reels, promos and bench shots often fill the time between.
+    Other shows (play=False) go on long before their logo is back, so there it ends with the last
+    commercial, and starts at the first joint after the logo went.
     `gone` is when the graphic went, or the start when there was none."""
     if all(v is None for v in shown):
         # no graphic to go by: only long runs of standard spots, and never trusted
@@ -406,26 +413,32 @@ def find_breaks(shown, marks, hashes=()):
         back = next((t for t in range(last - 4, len(shown)) if on(t)), None)
         if before is not None and back is not None and back - before <= LONGEST_BREAK:
             # the game stopped and went on again: one break, however it was filled
-            chains = [[spot for c in chains for spot in c]]
+            # (a show has minute-long commercials without a pause, so lone spots count there too)
+            if not play:
+                if len(runs[-1]) == 1 and runs[-1][0][1] - runs[-1][0][0] < 20:
+                    runs.pop()                  # a lone 15 seconds at the end is as likely chance
+            chains = [[spot for c in (chains if play else runs) for spot in c]]
         else:
-            chains = chains if before is not None else bridged(runs)
+            chains = bridged(runs)
             # nothing to confirm a run made mostly of loose links: look for tighter ones there
             chains = [c for k, chain in enumerate(chains) for c in (
                 [chain] if mostly_single(chain) or k == 0 and before is not None else tighter(stretch, chain, is_program))]
         for k, chain in enumerate(chains):
             game = before is not None and k == 0
-            while not game and chain and chain[-1][1] - chain[-1][0] > 40:
+            while not game and chain and chain[-1][1] - chain[-1][0] > 50:
                 chain = chain[:-1]              # a loose end, with nothing to confirm it
-            while not game and chain and chain[0][1] - chain[0][0] > 40:
+            while not game and chain and chain[0][1] - chain[0][0] > 50:
                 chain = chain[1:]
             if not chain:
                 continue
             start, end = chain[0][0], chain[-1][1]
             length = sum(b - a for a, b in chain)
-            if length < (SHORTEST_CHAIN if game else SHORTEST_ALONE) or not game and not mostly_single(chain):
+            if length < (SHORTEST_CHAIN if game and play else SHORTEST_ALONE) or not game and not mostly_single(chain):
                 continue
-            if back is not None and k == len(chains) - 1 and (
-                    back - before <= LONGEST_BREAK if game else back - end <= SHORT_TAIL):
+            if game and not play:               # the logo goes as the commercials start
+                start = next(m[0] for m in stretch if m[0] >= max(before - 4, start - LATE_START))
+            elif play and back is not None and k == len(chains) - 1 and (
+                    back - before <= LONGEST_BREAK if game else back - end <= STUDIO_TAIL):
                 # the graphic fades in just after the cut to the live picture
                 live = [t for t in turns if back - 5 <= t <= back]
                 end = max(end - 5, (live[-1] if live else back - 1) - LEAD_IN)
@@ -566,6 +579,7 @@ def about(video):
     # the same recording keeps one id locally ("date time title") and once published
     recording = re.sub(r'[^A-Za-z0-9]+', '-', name).strip('-') + (f'-{part}' if part > 1 else '')
     return dict(recording=recording, start=start, channel=channel, part=part, recorder=m is not None and bool(status),
+                game=bool(re.search(r'\bGame\b', recording)),        # recordings of games are titled so
                 complete=not str(status.get('state', '')).startswith(('Starting', 'Recording')))
 
 
@@ -673,7 +687,7 @@ def follow(video, sidecar=None, every=60, patience=600):
             turns = [t for t, _ in cuts(hashes)]
             marked = [((a + b) / 2, doubt(b - a)) for a, b in silence if b - a >= PAUSE
                       and (i := bisect.bisect_left(turns, a - 0.7)) < len(turns) and turns[i] <= b + 0.7]
-            write_marks(video, info, find_breaks(graphic_shown(edges), one_a_second(marked), hashes), False, sidecar)
+            write_marks(video, info, find_breaks(graphic_shown(edges), one_a_second(marked), hashes, info['game']), False, sidecar)
         if done:
             return
         time.sleep(every)
@@ -690,7 +704,7 @@ def process(video, library, channel=None, sidecar=None):
     with catalog.db:
         catalog.forget(recording)
         marked = boundaries(black + cuts(hashes), silence)
-        breaks = find_breaks(graphic_shown(edges), marked, hashes)
+        breaks = find_breaks(graphic_shown(edges), marked, hashes, info['game'])
         for br in breaks:
             br['ids'] = []
             if br['confidence'] < 0.5:

@@ -70,6 +70,19 @@ class Rules(unittest.TestCase):
         [br] = [b for b in c.find_breaks(shown, at(300, 330, 345, 375)) if b['confidence'] > 0.5]
         self.assertEqual((br['start'], br['end']), (300, 375))
 
+    def test_a_show_goes_on_before_its_logo_is_back(self):
+        shown = [0.9] * 100 + [0.0] * 170 + [0.9] * 100
+        marks = at(101, 130, 160, 175, 205)                     # the first commercial is 29 seconds
+        [show] = c.find_breaks(shown, marks, play=False)
+        [game] = c.find_breaks(shown, marks)
+        self.assertEqual((show['start'], show['end']), (101, 205))
+        self.assertGreater(game['end'], 260)
+
+    def test_a_commercial_that_airs_again_is_still_one(self):
+        ad = [(t, 1000 + t) for t in range(0, 30, 3)]
+        scene = [(at + t, n) for at in range(0, 800, 200) for t, n in ad + [(t, at * 10 + t) for t in range(30, 200, 5)]]
+        self.assertFalse(c.program_check(scenes(*scene, end=800))(200, 230))
+
     def test_studio_talk_is_not_a_commercial(self):
         desk = [(t, t // 5 % 3) for t in range(0, 600, 5)]      # three cameras, over and over
         is_program = c.program_check(scenes(*desk, end=600))
@@ -108,7 +121,7 @@ class Recording(unittest.TestCase):
             piece(tmp / 'game2.ts', 'testsrc', 40, 300, bug=True)
             piece(tmp / 'adA.ts', 'mandelbrot', 30, 500)
             piece(tmp / 'adB.ts', 'testsrc2', 15, 700)
-            folder = tmp / '2026-12-26 19-00-00 Test'
+            folder = tmp / '2026-12-26 19-00-00 Game Alpha at Beta'
             folder.mkdir()
             video = folder / 'Replay.ts'
             join(video, [tmp / n for n in ('game1.ts', 'adA.ts', 'adB.ts', 'game2.ts', 'adA.ts', 'adB.ts', 'game1.ts')])
@@ -131,6 +144,8 @@ class Recording(unittest.TestCase):
             self.assertEqual(len(video.with_suffix('.edl').read_text().splitlines()), 2)
             self.assertEqual(len(json.loads((folder / 'marks' / 'commercials-1.json').read_text())['marks']), 2)
             self.assertEqual((folder / 'Replay.commercials.srt').read_text().count('-->'), 3)
+
+            self.assertTrue(c.about(video)['game'])
 
             # while recording: a linked copy elsewhere gets the marks as they appear
             (tmp / 'Games').mkdir()
