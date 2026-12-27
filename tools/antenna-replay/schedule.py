@@ -219,6 +219,9 @@ def collect(job):
         if folder.name in running['before'] or not folder.name.endswith(running['title']):
             continue
         status = status_of(folder)
+        if status.get('state', '').startswith(ACTIVE) and time.time() - (folder / 'status.json').stat().st_mtime < 120:
+            job['running'] = running    # this program restarted, the recorder did not
+            return
         if not status.get('bytes'):
             continue
         if status.get('state', '').startswith(ACTIVE):
@@ -257,6 +260,9 @@ def file_games():
             continue
         collect(job)
         tries = job.setdefault('tries', {})
+        if job.get('running'):
+            save_job(dict(id=key), job)
+            continue
         # Every part is filed: the recorder cannot yet tell which channel a later part is.
         for item in [f'{folder}/{name}' for folder in job['parts'] for name in replays(folder)]:
             count, after = tries.get(item, (0, None))

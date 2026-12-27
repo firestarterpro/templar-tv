@@ -48,12 +48,12 @@ def link(source, dest):
     return True
 
 
-def publish(folder, archive, minimum=MIN_BYTES):
+def publish(folder, archive, minimum=MIN_BYTES, first_part=False):
     """Link every replay part that is big enough. Returns the names newly linked."""
     new = []
     for source in sorted(folder.glob('Replay*.ts')):
         match = PART.fullmatch(source.name)
-        if not match or source.stat().st_size < minimum:
+        if not match or first_part and match[1] or source.stat().st_size < minimum:
             continue
         dest = destination(folder, int(match[1] or 1), archive)
         if link(source, dest):
@@ -72,11 +72,11 @@ def finished(folder):
     return not state.startswith(('Starting', 'Recording', 'Waiting', 'Paused')) or age > STALE
 
 
-def run(folder, archive, watch=False, pause=5):
+def run(folder, archive, watch=False, pause=5, first_part=False):
     while True:
         done = finished(folder)
         # A finished short recording is published however small it is.
-        for dest in publish(folder, archive, 188 * 1000 if done else MIN_BYTES):
+        for dest in publish(folder, archive, 188 * 1000 if done else MIN_BYTES, first_part):
             print('In the library:', dest, flush=True)
         if done or not watch:
             return
@@ -87,11 +87,12 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('folder', type=Path)
     p.add_argument('--watch', action='store_true', help='keep going until the recording ends')
+    p.add_argument('--first-part', action='store_true', help='leave out the parts made by channel changes')
     a = p.parse_args()
     root = os.getenv('ANTENNA_ARCHIVE', '')
     if not Path(root).is_absolute() or not Path(root).is_dir():
         sys.exit('Set ANTENNA_ARCHIVE to the Jellyfin Sports folder')
     try:
-        run(a.folder.resolve(), Path(root), a.watch)
+        run(a.folder.resolve(), Path(root), a.watch, first_part=a.first_part)
     except (RuntimeError, ValueError, OSError) as e:
         sys.exit(str(e))

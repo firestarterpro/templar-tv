@@ -161,7 +161,7 @@ def highlight(picture, rows=80):
         if same(now, picture):
             return True
         time.sleep(2)
-    for step, most in ((UP, 3), (DOWN, rows), (UP, rows)):
+    for step, most in ((UP, 12), (DOWN, rows), (UP, rows)):
         repeats = 0
         for _ in range(most):
             key(step, 1.5)
