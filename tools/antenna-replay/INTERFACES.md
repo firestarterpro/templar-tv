@@ -205,6 +205,8 @@ So a folder in the library without `status.json` is not a recording.
  "marks": [{"start": 1700.0, "end": 1940.0, "confidence": 0.9, "id": null}]}
 ```
 
+In `commercials-N.json` a mark also has `ads` (the ids of its commercials) and `gone`: when the score graphic went away, which is at or before `start`. `end` is where a skip should land. `segments.py` may move it later.
+
 Times are seconds from the start of that part's replay file, not its raw timestamps, which don't begin at zero.
 
 ## Reading while it records
