@@ -33,11 +33,16 @@ class Rules(unittest.TestCase):
         self.assertEqual(c.often([0b111, 0b011, 0b001, 0b001], 2), 0b011)
         self.assertEqual(c.often([0b111, 0b011, 0b001, 0b001], 4), 0b001)
 
-    def test_gone_graphic_is_a_break_that_ends_early(self):
+    def test_gone_graphic_needs_two_spots_to_be_offered(self):
         shown = [0.9] * 100 + [0.0] * 60 + [0.9] * 100
         [br] = c.find_breaks(shown, [])
-        self.assertEqual((br['start'], br['end']), (101, 157))
+        self.assertEqual((br['start'], br['end'], br['confidence']), (101, 157, 0.4))
         self.assertEqual(c.find_breaks([0.9] * 300, [0, 30, 60, 90]), [])
+
+    def test_mark_shrinks_to_its_spots(self):
+        shown = [0.9] * 100 + [0.0] * 120 + [0.9] * 100
+        [br] = c.find_breaks(shown, [115, 145, 175])
+        self.assertEqual((br['start'], br['end'], br['confidence']), (115, 175, 0.9))
 
     def test_without_a_graphic_nothing_is_trusted(self):
         self.assertEqual([b['confidence'] for b in c.find_breaks([None] * 100, [0, 30, 60, 90])], [0.4])
