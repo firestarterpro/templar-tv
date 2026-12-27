@@ -2,7 +2,11 @@
 from pathlib import Path
 import os, tempfile, shutil, hashlib, json, re, shlex, subprocess, sys
 from sports import game_key
-from recorder import LIB, FLAGS
+from recorder import FLAGS
+import recorder
+
+# Same folder capture.py writes to.
+LIB=Path(os.getenv('ANTENNA_LIBRARY') or recorder.LIB)
 
 REMOTE=r"""
 from pathlib import Path
@@ -42,7 +46,7 @@ finally:
 
 def save(path,manual=True):
     p=Path(path).resolve()
-    if p.name!='Replay.ts' or p.parent.parent!=LIB.resolve():raise ValueError('Choose Replay.ts in a local recording folder')
+    if not re.fullmatch(r'Replay(-[0-9]+)?\.ts',p.name) or p.parent.parent!=LIB.resolve():raise ValueError('Choose Replay.ts in a local recording folder')
     status=json.loads((p.parent/'status.json').read_text(encoding='utf-8-sig'))
     state=status['state']
     if state.startswith(('Starting','Recording','Missed')):raise ValueError('Pick a finished replay')
@@ -61,12 +65,13 @@ def save(path,manual=True):
             prepared=Path(tmp)/'ready.ts'
             subprocess.run(['ffmpeg','-v','error','-nostdin','-i',str(p),'-map','0:v:0','-map','0:a','-t',str(duration-cut),'-c','copy','-f','mpegts',str(prepared)],check=True,creationflags=FLAGS,timeout=3600)
             if not tail_ok(prepared):raise ValueError('End of replay still damaged. Review local file.')
-        return send(prepared,p.parent,group,state,cut)
+        return send(prepared,p.parent,group,state,cut,p.stem[len('Replay'):])
 
-def send(p,folder,group,state,cut):
-    host=os.environ['ANTENNA_SSH']
+def send(p,folder,group,state,cut,part=''):
+    # Without ANTENNA_SSH this machine is the server.
+    host=os.getenv('ANTENNA_SSH')
     root=os.environ['ANTENNA_ARCHIVE']
-    if not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._-]*',host) or not root.startswith('/'):
+    if (host and not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._-]*',host)) or not Path(root).is_absolute() and not root.startswith('/'):
         raise ValueError('Use an SSH alias and absolute server directory')
     digest=hashlib.sha256()
     with p.open('rb') as f:
@@ -74,11 +79,13 @@ def send(p,folder,group,state,cut):
         size=f.tell()
         if size<100000:raise ValueError('No playable replay')
         key=digest.hexdigest()
-        receipt=folder/'server-copy.json'
-        name=(game_key(folder) if group=='Games' else re.sub('[^A-Za-z0-9._-]+','-',folder.name)+'-'+key[:12])+'.ts'
-        remote=shlex.join(['python3','-c',REMOTE,name,str(size),key,group,root])
+        receipt=folder/f'server-copy{part}.json'
+        name=(game_key(folder) if group=='Games' else re.sub('[^A-Za-z0-9._-]+','-',folder.name)+'-'+key[:12])+(f'-continued{part}' if part else '')+'.ts'
+        args=['-c',REMOTE,name,str(size),key,group,root]
+        command=[sys.executable,*args]
+        if host:command=['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=8','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=3',host,shlex.join(['python3',*args])]
         f.seek(0)
-        r=subprocess.run(['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=8','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=3',host,remote],stdin=f,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=14400,creationflags=FLAGS)
+        r=subprocess.run(command,stdin=f,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=14400,creationflags=FLAGS)
     if r.returncode:raise RuntimeError(r.stderr.decode(errors='replace')[-350:] or 'SSH transfer failed')
     result=json.loads(r.stdout)
     if result['sha256']!=key or result['bytes']!=size:raise RuntimeError('Server verification did not match')
