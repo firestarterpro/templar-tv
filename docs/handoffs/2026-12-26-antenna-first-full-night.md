@@ -32,3 +32,13 @@ Evidence states are kept apart: **tested on the real TV**, **rehearsed** (real s
 3. Test the watch position across the archive move, then let old games move by themselves.
 4. Alert when the archive drive is missing.
 5. Nothing on the cleanup list is deleted without the owner's word.
+
+## Audio language (added after midnight)
+- The TV's file has no track table, so audio tracks arrive unlabeled and in the order they first appear. On the first full game that put Spanish first, and players start with the first track.
+- `replay.py` now puts English first: by label when there is one, else the lowest track number, which was the English 5.1 track on 29.1, 5.1 and 8.8. All tracks are kept. This format has no "default" mark; first place is what counts.
+- Tested on a piece of the game and on one short live recording per channel. Speech was recognized as English on the first track each time. The raw copy is saved as before.
+
+## Open: slow tuning from another channel
+- With the TV already on the channel, recording starts within about 65 s (2 of 2).
+- From another channel the Guide search took 3.5 to 10 minutes, and 2 of 3 first tries got no data and had to be repeated. First data came after 5, 5 and 14 minutes. The cause of the empty first try is not known.
+- Must be fixed and tested, or the start moved earlier, before the first game that is not on the channel the TV was left on.
