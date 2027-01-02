@@ -1,0 +1,21 @@
+# User service for the server: the one program that runs game nights. See game_night.py.
+# Settings: ~/.config/templar-tv/recorder.env (ANTENNA_TV, ANTENNA_SERIAL, ANTENNA_LIBRARY, ANTENNA_ARCHIVE,
+# ANTENNA_PUBLISH, ANTENNA_TESTED, ANTENNA_STATE) and alerts.env (see ALERTS.md).
+# Install: copy to ~/.config/systemd/user/, then: systemctl --user enable --now game-night
+[Unit]
+Description=Templar TV game nights
+After=network-online.target
+# It runs watch.py itself, so two copies never send alerts.
+Conflicts=watch-alerts.service antenna-scheduler.service
+
+[Service]
+Environment=TZ=America/Chicago
+EnvironmentFile=%h/.config/templar-tv/alerts.env
+EnvironmentFile=%h/.config/templar-tv/recorder.env
+# Point the path at the folder that holds game_night.py.
+ExecStart=/usr/bin/python3 %h/antenna-replay/game_night.py run
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,8 @@
+Recordings/
+__pycache__/
+*.ts
+*.mp4
+*.log
+.env*
+tiles/
+watch_live.json

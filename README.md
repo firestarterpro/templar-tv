@@ -1,5 +1,12 @@
 # Templar TV
 
+## Choose your device
+
+- [Google TV Streamer](docs/devices/google-tv-streamer.md) — Android launcher and playback
+- [Toshiba Fire TV Edition](tools/antenna-replay/README.md) — experimental PC companion for antenna recording
+
+## Launcher
+
 A home-screen launcher for Android TV and Google TV, written in Kotlin with Jetpack Compose for TV.
 
 Templar TV is a fork of [Vista](https://github.com/kierandrewett/vista) (MIT). The code and some class names still say Vista.

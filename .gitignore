@@ -7,3 +7,4 @@ local.properties
 
 # Local build logs
 build*.log
+tools/antenna-replay/schedule-state/
